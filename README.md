@@ -24,7 +24,7 @@ Trocar uma das senhas (e fazer novo deploy) desconecta todo mundo.
 
 Crie também a variável `USUARIOS` com os nomes separados por vírgula, como `ana,beto,caio`. Com ela, a senha do time só vale para esses nomes, com maiúsculas ou minúsculas. Para mudar a lista, edite a variável e faça um novo deploy.
 
-A senha é a mesma para todos, então ela não prova quem é quem. Se dois pedidos usarem o mesmo nome, a sala avisa quem conduz. Oito erros seguidos do mesmo endereço bloqueiam a entrada por 10 minutos.
+A senha é a mesma para todos, então ela não prova quem é quem. Se dois pedidos usarem o mesmo nome, a sala avisa quem conduz. Não há limite de tentativas de senha: a aprovação de quem conduz é o que protege a sala, e por isso a senha de apresentador precisa ser longa.
 
 ## Chamar pelo site atual
 
