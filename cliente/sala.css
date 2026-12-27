@@ -20,3 +20,13 @@
 #espera div{width:min(400px,100%)}
 #espera h2{margin:0 0 8px;font-size:32px;line-height:1.05}
 #espera p{margin:0 0 16px;color:var(--soft)}
+#encerrar{font-size:14px;background:#7c2a24}
+#encerrar:hover{background:#983830}
+#confirma{width:min(420px,calc(100% - 32px));padding:24px;border:0;border-radius:14px;background:#0c2f38;color:var(--ink)}
+#confirma::backdrop{background:#04161bb3}
+#confirma h2{margin:0 0 6px;font-size:26px;line-height:1.1}
+#confirma p{margin:0 0 16px;color:var(--soft)}
+#confirma form{display:flex;flex-wrap:wrap;gap:8px}
+#confirma h2,#confirma p{flex:1 1 100%}
+#confirma [value=sim]{background:#7c2a24}
+#confirma [value=sim]:hover{background:#983830}

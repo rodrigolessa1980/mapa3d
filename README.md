@@ -5,6 +5,7 @@ Sala fechada. Quem apresenta risca, e quem foi aprovado vê na hora.
 - **Quem conduz:** a primeira pessoa que entrar com a senha de apresentador. Ela aprova, recusa e remove pessoas, e pode deixar alguém riscar.
 - **Quem espera** não recebe nem os riscos nem o arquivo do mapa. A regra é conferida no servidor.
 - **Se quem conduz cair,** a sala continua para quem já estava, e os novos esperam. O lugar fica guardado por 90 segundos e só passa para outra pessoa que também tenha a senha de apresentador. Ela também pode clicar em "Assumir a sala".
+- **Encerrar treino:** quem conduz tira todo mundo da sala, inclusive a si, e apaga a jogada. As entradas antigas deixam de valer. O mapa e os nomes dos locais ficam.
 - Uma aprovação vale até 24 horas depois da última decisão. Quem é removido sai na hora, mas pode ter guardado o que já viu.
 
 Nenhum mapa vai junto com o código. Quem apresenta abre o próprio arquivo (GLB, ZIP ou imagem, até 16 MB) dentro da sala uma única vez. Ele fica guardado no Redis, sem prazo, até alguém que conduz abrir outro. Só quem foi aprovado consegue baixá-lo. O autor e a licença escritos no arquivo aparecem no topo da página.

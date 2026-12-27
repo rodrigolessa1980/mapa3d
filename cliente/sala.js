@@ -25,6 +25,9 @@ async function login() {
     <label>${site ? 'Senha de apresentador' : 'Senha da sala'}<input id="senha" type="password" autocomplete="current-password" required></label>
     <button>Entrar</button><p id="erro" role="alert"></p></form>`;
   document.body.append(box);
+  let ended = false;
+  try { ended = sessionStorage.getItem('sala:fim'); sessionStorage.removeItem('sala:fim'); } catch {}
+  if (ended) box.querySelector('form p').textContent = 'O treino foi encerrado. Para o próximo, entre de novo.';
   $('erro').textContent = erro ?? '';
   try { $('quem').value = localStorage.getItem('sala:nome') ?? ''; } catch {}
   ($('quem').value ? $('senha') : $('quem')).focus();
@@ -75,7 +78,17 @@ export async function start(app) {
   const bar = document.createElement('button'), list = document.createElement('ul'), track = document.createElement('button');
   bar.id = 'sala'; list.id = 'gente'; list.hidden = true; track.id = 'seguir';
   bar.setAttribute('aria-expanded', 'false');
-  document.querySelector('header').append(track, bar);
+  const quit = document.createElement('button'), ask = document.createElement('dialog');
+  quit.id = 'encerrar'; quit.hidden = true; quit.textContent = 'Encerrar treino';
+  ask.id = 'confirma';
+  ask.setAttribute('aria-labelledby', 'confirma-titulo');
+  ask.innerHTML = `<form method="dialog"><h2 id="confirma-titulo">Encerrar o treino?</h2>
+    <p>Todos saem da sala, inclusive você, e a jogada é apagada para sempre. O mapa e os nomes dos locais ficam.</p>
+    <button value="nao" autofocus>Continuar o treino</button><button value="sim">Encerrar para todos</button></form>`;
+  document.body.append(ask);
+  quit.addEventListener('click', () => { ask.returnValue = ''; ask.showModal(); });
+  ask.addEventListener('close', () => { if (ask.returnValue === 'sim') say({t: 'encerrar'}); });
+  document.querySelector('header').append(track, bar, quit);
   document.querySelector('main').append(list);
   bar.addEventListener('click', () => { list.hidden = !list.hidden; bar.setAttribute('aria-expanded', String(!list.hidden)); });
   const setFollow = on => { follow = on; track.setAttribute('aria-pressed', String(on)); track.textContent = on ? 'Seguindo quem apresenta' : 'Seguir quem apresenta'; };
@@ -87,6 +100,8 @@ export async function start(app) {
     bar.classList.toggle('pedidos', queue.length > 0);
     bar.textContent = on && queue.length ? `${queue.length} ${queue.length === 1 ? 'pedido' : 'pedidos'} para entrar` : on ? `Ao vivo: ${people.length} ${people.length === 1 ? 'pessoa' : 'pessoas'}` : 'Reconectando…';
     track.hidden = lead;
+    quit.hidden = !lead || !on;
+    if (quit.hidden && ask.open) ask.close('nao');
     document.body.classList.toggle('time', !lead);
     document.body.classList.toggle('assiste', !can);
     const row = (name, note, ...buttons) => {
@@ -263,7 +278,15 @@ export async function start(app) {
     else if (m.t === 'espera') { if (!me.known) hold('Pedido enviado', 'Quem apresenta precisa aprovar a sua entrada. Deixe esta página aberta.'); }
     else if (m.t === 'recusado') { stop = true; forget(); app.noMap(); hold('Você não está nesta sala', 'Quem apresenta recusou ou encerrou a sua entrada.', true); }
     else if (m.t === 'cheia') { wait = 15000; hold('A sala está cheia', 'Vamos tentar de novo em alguns segundos.'); }
-    else if (m.t === 'fora') { stop = true; forget(); location.reload(); }
+    else if (m.t === 'fora') {
+      stop = true;
+      forget();
+      if (m.fim) try {
+        sessionStorage.setItem('sala:fim', '1');
+        for (const k of Object.keys(localStorage)) if (k.startsWith('lado:')) localStorage.removeItem(k); // o mapa volta à posição inicial
+      } catch {}
+      location.reload();
+    }
   }
   // A Vercel encerra cada conexão em alguns minutos: reconectar faz parte do uso normal.
   function connect() {

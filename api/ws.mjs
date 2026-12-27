@@ -1,7 +1,7 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 import {WebSocketServer} from 'ws';
-import {hasKey, newRedis, readToken, ready, redis, sameName, shared} from '../lib/base.mjs';
+import {hasKey, isOver, newRedis, readToken, ready, redis, sameName, shared, turn} from '../lib/base.mjs';
 import {cleanCamera, cleanItem, cleanTrace, okId} from '../lib/regras.mjs';
 
 // Cada instância fala com as próprias conexões; o Redis leva os avisos às outras instâncias.
@@ -32,19 +32,19 @@ function listen() {
       line = line.then(async () => {
         const {_de, ...m} = JSON.parse(raw);
         if (_de === HERE) return;
-        if (m.t === 'gente') await refreshRights();
-        deliver(m);
+        if (m.t === 'gente' || m.t === 'fim') await refreshRights();
+        if (m.t !== 'fim') deliver(m);
       }).catch(e => console.error(e));
     });
     await sub.subscribe('sala');
   })().catch(e => { listening = null; sub.disconnect(); throw e; });
 }
 async function rights() {
-  const [dono, ok, no, free] = await Promise.all([redis().get('sala:dono'), redis().smembers('sala:aprovados'), redis().smembers('sala:recusados'), redis().smembers('sala:liberados')]);
+  const [now, dono, ok, no, free] = await Promise.all([turn(), redis().get('sala:dono'), redis().smembers('sala:aprovados'), redis().smembers('sala:recusados'), redis().smembers('sala:liberados')]);
   const yes = new Set(ok), out = new Set(no), draw = new Set(free);
   return eu => {
     const key = hasKey(eu, dono);
-    return {chave: key, lider: key && eu.id === dono, dentro: key || yes.has(eu.id), fora: !key && out.has(eu.id), pode: key || (yes.has(eu.id) && draw.has(eu.id))};
+    return {acabou: isOver(eu, now), chave: key, lider: key && eu.id === dono, dentro: key || yes.has(eu.id), fora: !key && out.has(eu.id), pode: key || (yes.has(eu.id) && draw.has(eu.id))};
   };
 }
 async function people() {
@@ -63,11 +63,19 @@ async function people() {
   for (const f of fila) f.repetido = [...gente, ...fila].some(p => p.id !== f.id && sameName(p.nome, f.nome));
   return {gente, fila};
 }
+function over(c) {
+  inside.delete(c);
+  waiting.delete(c);
+  c.lider = c.pode = false;
+  send(c, {t: 'fora', fim: true});
+  c.ws.close(4001);
+}
 // Confere no Redis quem pode o quê e move as conexões desta instância entre a espera e a sala.
 async function refreshRights() {
   const of = await rights();
   for (const c of [...inside, ...waiting]) {
     const r = of(c.eu);
+    if (r.acabou) { over(c); continue; }
     c.lider = r.lider;
     c.pode = r.pode;
     if (r.fora || (inside.has(c) && !r.dentro)) {
@@ -85,7 +93,7 @@ const itemsKey = async () => `sala:itens:${JSON.parse(await redis().get('sala:ma
 // O primeiro com a senha de apresentador conduz a sala. O lugar só vaga 90 segundos depois que ele some,
 // e só passa para alguém que também tenha essa senha.
 async function lead(c) {
-  if (c.eu.papel !== 'apresentador') return false;
+  if (c.eu.papel !== 'apresentador' || isOver(c.eu, await turn())) return false;
   if (await redis().set('sala:dono', c.eu.id, 'EX', 90, 'NX')) {
     // Com a senha igual para todos, quem conduziu continua aprovado se outra pessoa ficar com o lugar.
     if (shared) await redis().multi().sadd('sala:aprovados', c.eu.id).expire('sala:aprovados', 86400).exec();
@@ -106,6 +114,7 @@ async function enter(c, m) {
   if (!eu) { send(c, {t: 'fora'}); return c.ws.close(4001); }
   await listen();
   if (await redis().hlen('sala:gente') >= MAX_PEOPLE) { send(c, {t: 'cheia'}); return c.ws.close(4013); }
+  if (isOver(eu, await turn())) return over(c);
   c.eu = eu;
   await lead(c);
   await beat(c);
@@ -116,7 +125,9 @@ async function enter(c, m) {
 }
 async function onOps(c, m) {
   const n = Number(m.n), add = Array.isArray(m.add) ? m.add : [], del = Array.isArray(m.del) ? m.del.filter(okId) : [];
-  const key = await itemsKey(), good = add.map(cleanItem).filter(Boolean);
+  const [key, now] = await Promise.all([itemsKey(), turn()]);
+  if (isOver(c.eu, now)) return over(c);
+  const good = add.map(cleanItem).filter(Boolean);
   // O mapa pode ter mudado enquanto o risco vinha: nesse caso ele não vale mais.
   if (!c.pode || good.length !== add.length || good.length + del.length > MAX_ITEMS || m.h !== key.split(':')[2] || (good.length && await redis().hlen(key) + good.length > MAX_ITEMS)) return send(c, {t: 'recusa', n});
   const tx = redis().multi();
@@ -138,6 +149,17 @@ async function decide(m) {
   await tx.exec();
   await tellPeople();
 }
+// Encerra o treino: ninguém continua dentro, o lugar de quem conduz fica livre e a jogada some.
+// O mapa e os nomes dos locais ficam, porque são a preparação e não a jogada.
+async function finish(c) {
+  if (await redis().get('sala:dono') !== c.eu.id) return;
+  await redis().incr('sala:turno'); // primeiro, para nenhum risco novo entrar durante a limpeza
+  const key = await itemsKey(), play = Object.entries(await redis().hgetall(key)).filter(([, v]) => JSON.parse(v).t !== 'nome').map(([id]) => id);
+  const tx = redis().multi().del('sala:dono', 'sala:gente', 'sala:aprovados', 'sala:recusados', 'sala:liberados');
+  if (play.length) tx.hdel(key, ...play);
+  await tx.publish('sala', JSON.stringify({t: 'fim', _de: HERE})).exec();
+  await refreshRights();
+}
 async function onMessage(c, m) {
   if (!c.eu) return m.t === 'entrar' && !c.trying ? (c.trying = true, enter(c, m)) : undefined;
   if (!inside.has(c)) return;
@@ -146,6 +168,7 @@ async function onMessage(c, m) {
   if (m.t === 'assumir' && !shared && c.eu.papel === 'apresentador') { await redis().set('sala:dono', c.eu.id, 'EX', 90); return tellPeople(); }
   if (!c.lider) return;
   if (m.t === 'camera') { const x = cleanCamera(m); return x && tell({t: 'camera', ...x}, c.key); }
+  if (m.t === 'encerrar') return finish(c);
   if (m.t === 'decidir' && typeof m.id === 'string' && /^[0-9a-f]{12}$/.test(m.id) && m.id !== c.eu.id) return decide(m);
 }
 

@@ -6,7 +6,7 @@ const id = u => (/^[0-9a-f]{64}$/.test(u.searchParams.get('h') ?? '') ? u.search
 const part = u => (/^[0-7]$/.test(u.searchParams.get('i') ?? '') ? Number(u.searchParams.get('i')) : null);
 
 export async function GET(req) {
-  const eu = ready && who(req);
+  const eu = ready && await who(req);
   if (!eu) return answer({erro: 'Entre com a senha.'}, 401);
   if (!await isIn(eu)) return answer({erro: 'Espere a aprovação de quem apresenta.'}, 403);
   const u = new URL(req.url), h = id(u), i = part(u);
@@ -17,7 +17,7 @@ export async function GET(req) {
 }
 
 export async function POST(req) {
-  const eu = ready && who(req);
+  const eu = ready && await who(req);
   if (!eu || !await isLeader(eu)) return answer({erro: 'Só quem apresenta troca o mapa.'}, 403);
   const u = new URL(req.url), h = id(u), i = part(u);
   if (!h) return answer({erro: 'pedido inválido'}, 400);
