@@ -1,8 +1,13 @@
 # Mapa tático ao vivo
 
-Sala fechada por senha. Quem apresenta risca, e o time vê na hora. Quem apresenta pode deixar outra pessoa riscar.
+Sala fechada. Quem apresenta risca, e quem foi aprovado vê na hora.
 
-Nenhum mapa vai junto com o código. Quem apresenta abre o próprio arquivo (GLB, ZIP ou imagem, até 16 MB) dentro da sala, e só quem tem a senha consegue baixá-lo.
+- **Quem conduz:** a primeira pessoa que entrar com a senha de apresentador. Ela aprova, recusa e remove pessoas, e pode deixar alguém riscar.
+- **Quem espera** não recebe nem os riscos nem o arquivo do mapa. A regra é conferida no servidor.
+- **Se quem conduz cair,** a sala continua para quem já estava, e os novos esperam. O lugar fica guardado por 90 segundos e só passa para outra pessoa que também tenha a senha de apresentador. Ela também pode clicar em "Assumir a sala".
+- Uma aprovação vale até 24 horas depois da última decisão. Quem é removido sai na hora, mas pode ter guardado o que já viu.
+
+Nenhum mapa vai junto com o código. Quem apresenta abre o próprio arquivo (GLB, ZIP ou imagem, até 16 MB) dentro da sala, e só quem foi aprovado consegue baixá-lo.
 
 ## Publicar na Vercel
 
@@ -10,7 +15,7 @@ Nenhum mapa vai junto com o código. Quem apresenta abre o próprio arquivo (GLB
 2. No projeto, abra **Storage** e conecte um banco **Upstash for Redis** (plano gratuito). Isso deve criar a variável `REDIS_URL` ou `KV_URL`. Se não aparecer nenhuma das duas, copie o endereço que começa com `rediss://` para uma variável `REDIS_URL`.
 3. Em **Settings > Environment Variables**, crie duas senhas diferentes e longas:
    - `SENHA_APRESENTADOR`: só para quem risca e troca o mapa.
-   - `SENHA_TIME`: para quem assiste.
+   - `SENHA_TIME`: para o time pedir para entrar. Deixa de valer quando `SEGREDO_SITE` existe (veja abaixo).
 4. Em **Deployments**, faça um novo deploy para as variáveis valerem.
 
 Trocar uma das senhas (e fazer novo deploy) desconecta todo mundo.
@@ -22,6 +27,32 @@ Um link para o endereço da sala é o jeito mais simples. Para mostrar a sala de
 - em `vercel.json`, troque `frame-ancestors 'self'` por `frame-ancestors 'self' https://seu-site.com`;
 - no site, use `<iframe src="https://endereco-da-sala" allow="fullscreen" style="width:100%;height:90vh;border:0"></iframe>`.
 
+## Entrada só para membros do site
+
+Com isto, a lista de membros fica só no seu site, e ninguém precisa de senha do time.
+
+1. Gere um segredo longo, por exemplo com `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
+2. Crie a variável `SEGREDO_SITE` com o mesmo valor nos dois projetos da Vercel: o deste mapa e o do site. Ela nunca pode ir para o código nem para o navegador.
+3. No **servidor** do site, depois de confirmar que a pessoa está logada e é membro, gere um bilhete a cada abertura da página:
+
+```js
+import crypto from 'node:crypto';
+
+export function bilheteDoMapa(membro) {
+  const corpo = Buffer.from(JSON.stringify({
+    id: String(membro.id),        // número fixo do membro
+    nome: membro.nome,
+    ate: Date.now() + 2 * 60_000, // vence em 2 minutos (o máximo aceito é 5)
+  })).toString('base64url');
+  const marca = crypto.createHmac('sha256', process.env.SEGREDO_SITE).update(corpo).digest('base64url');
+  return `${corpo}.${marca}`;
+}
+```
+
+4. Abra o mapa com o bilhete depois do `#`: `https://endereco-da-sala/#bilhete=...`, em um link ou no `iframe` acima.
+
+Cada bilhete vale uma vez. O membro ainda passa pela aprovação de quem conduz a sala. Quem sai da lista do site não consegue mais entrar, mas uma entrada já feita vale por até 4 horas, a menos que quem conduz remova a pessoa.
+
 ## Rodar neste computador
 
 Com um Redis local: `npm install` e depois `npm run local`, com `REDIS_URL`, `SENHA_TIME` e `SENHA_APRESENTADOR` definidas.
@@ -29,5 +60,5 @@ Com um Redis local: `npm install` e depois `npm run local`, com `REDIS_URL`, `SE
 ## Como funciona
 
 - `mapa/`: o mapa tático. `cliente/`: a parte da sala no navegador. `montar.mjs` junta os dois em `public/`.
-- `api/entrar.mjs` confere a senha, `api/mapa.mjs` guarda e entrega o arquivo, `api/ws.mjs` transmite os riscos por WebSocket.
+- `api/entrar.mjs` confere a senha ou o bilhete do site, `api/mapa.mjs` guarda e entrega o arquivo, `api/ws.mjs` transmite os riscos por WebSocket.
 - O Redis guarda os riscos, o arquivo do mapa e quem está na sala. A Vercel encerra cada conexão em até 5 minutos no plano gratuito, e a página reconecta sozinha sem perder riscos.

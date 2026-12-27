@@ -2,12 +2,27 @@
 const $ = id => document.getElementById(id);
 const PART = 2 * 1024 * 1024;
 
-function login() {
+// O site que chama a sala manda o bilhete depois do #, que o navegador não envia a servidor nenhum.
+async function fromSite() {
+  const ticket = new URLSearchParams(location.hash.slice(1)).get('bilhete');
+  if (!ticket) return null;
+  history.replaceState(null, '', location.pathname);
+  try {
+    const r = await fetch('/api/entrar', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({bilhete: ticket})});
+    if (!r.ok) return null;
+    const {token} = await r.json();
+    try { sessionStorage.setItem('sala:token', token); } catch {}
+    return token;
+  } catch { return null; }
+}
+
+async function login() {
+  const site = await fetch('/api/entrar').then(r => r.json()).then(d => d.site, () => false);
   const box = document.createElement('div');
   box.id = 'entrada';
-  box.innerHTML = `<form><h2>Mapa tático ao vivo</h2><p>Entre com a senha que você recebeu.</p>
+  box.innerHTML = `<form><h2>Mapa tático ao vivo</h2><p>${site ? 'Membros entram pelo site, já com o login feito. Aqui, só quem apresenta entra com senha.' : 'Entre com a senha que você recebeu.'}</p>
     <label>Seu nome<input id="quem" maxlength="24" autocomplete="nickname" required></label>
-    <label>Senha da sala<input id="senha" type="password" autocomplete="current-password" required></label>
+    <label>${site ? 'Senha de apresentador' : 'Senha da sala'}<input id="senha" type="password" autocomplete="current-password" required></label>
     <button>Entrar</button><p id="erro" role="alert"></p></form>`;
   document.body.append(box);
   try { $('quem').value = localStorage.getItem('sala:nome') ?? ''; } catch {}
@@ -28,15 +43,32 @@ function login() {
 
 export async function start(app) {
   const {net, canvas, camera, controls} = app;
-  let token = null;
-  try { token = sessionStorage.getItem('sala:token'); } catch {}
+  let token = await fromSite();
+  if (!token) try { token = sessionStorage.getItem('sala:token'); } catch {}
   token ||= await login();
 
-  let ws, me = {}, can = false, people = [], map = null, wait = 1000, follow = true, count = 0, loading = Promise.resolve();
+  let ws, me = {}, can = false, lead = false, people = [], queue = [], map = null, wait = 1000, follow = true, count = 0, loading = Promise.resolve();
   const pending = new Map(), traces = new Map();
   const say = m => { if (ws?.readyState === 1 && me.id) ws.send(JSON.stringify(m)); };
   const auth = () => ({authorization: 'Bearer ' + token});
   net.on = true;
+
+  let stop = false;
+  const forget = () => { try { sessionStorage.removeItem('sala:token'); } catch {} app.keep('sala', null).catch(() => {}); };
+  // Tela por cima do mapa enquanto a pessoa espera ou depois que sai.
+  const cover = document.createElement('div');
+  cover.id = 'espera'; cover.hidden = true;
+  cover.setAttribute('role', 'status');
+  document.body.append(cover);
+  function hold(title, text, again) {
+    cover.hidden = !title;
+    if (!title) { me.known = true; return; }
+    const h = document.createElement('h2'), p = document.createElement('p'), box = document.createElement('div');
+    h.textContent = title; p.textContent = text;
+    box.append(h, p);
+    if (again) { const b = document.createElement('button'); b.textContent = 'Pedir de novo'; b.addEventListener('click', () => location.reload()); box.append(b); }
+    cover.replaceChildren(box);
+  }
 
   // ---------- barra da sala ----------
   const bar = document.createElement('button'), list = document.createElement('ul'), track = document.createElement('button');
@@ -51,31 +83,51 @@ export async function start(app) {
   function paint() {
     const on = ws?.readyState === 1 && me.id;
     bar.classList.toggle('ligada', Boolean(on));
-    bar.textContent = on ? `Ao vivo: ${people.length} ${people.length === 1 ? 'pessoa' : 'pessoas'}` : 'Reconectando…';
-    const lead = me.papel === 'apresentador';
+    bar.classList.toggle('pedidos', queue.length > 0);
+    bar.textContent = on && queue.length ? `${queue.length} ${queue.length === 1 ? 'pedido' : 'pedidos'} para entrar` : on ? `Ao vivo: ${people.length} ${people.length === 1 ? 'pessoa' : 'pessoas'}` : 'Reconectando…';
     track.hidden = lead;
     document.body.classList.toggle('time', !lead);
     document.body.classList.toggle('assiste', !can);
-    list.replaceChildren(...people.map(p => {
-      const li = document.createElement('li'), name = document.createElement('span');
-      name.textContent = p.nome + (p.id === me.id ? ' (você)' : '');
-      li.append(name);
-      if (lead && p.papel !== 'apresentador') {
-        const b = document.createElement('button');
-        b.textContent = p.pode ? 'Pode riscar' : 'Deixar riscar';
-        b.setAttribute('aria-pressed', String(p.pode));
-        b.addEventListener('click', () => say({t: 'liberar', id: p.id, pode: !p.pode}));
-        li.append(b);
-      } else li.append(p.papel === 'apresentador' ? 'Apresenta' : p.pode ? 'Pode riscar' : 'Assiste');
+    const row = (name, note, ...buttons) => {
+      const li = document.createElement('li'), t = document.createElement('span'), side = document.createElement('div');
+      t.textContent = name;
+      side.append(note, ...buttons);
+      li.append(t, side);
       return li;
-    }));
+    };
+    const act = (text, id, acao, on) => {
+      const b = document.createElement('button');
+      b.textContent = text;
+      if (on !== undefined) b.setAttribute('aria-pressed', String(on));
+      b.addEventListener('click', () => say({t: 'decidir', id, acao}));
+      return b;
+    };
+    const rows = queue.map(p => row(p.nome, '', act('Aprovar', p.id, 'aprovar', true), act('Recusar', p.id, 'remover')));
+    if (queue.length > 1) {
+      const all = document.createElement('button');
+      all.textContent = `Aprovar os ${queue.length}`;
+      all.addEventListener('click', () => { for (const p of queue) say({t: 'decidir', id: p.id, acao: 'aprovar'}); });
+      rows.push(row('', '', all));
+    }
+    for (const p of people) {
+      const name = p.nome + (p.id === me.id ? ' (você)' : '');
+      if (lead && !p.chave) rows.push(row(name, '', act(p.pode ? 'Pode riscar' : 'Deixar riscar', p.id, p.pode ? 'bloquear' : 'liberar', p.pode), act('Remover', p.id, 'remover')));
+      else rows.push(row(name, p.lider ? 'Apresenta' : p.pode ? 'Pode riscar' : 'Assiste'));
+    }
+    if (me.chave && !lead) {
+      const b = document.createElement('button');
+      b.textContent = 'Assumir a sala';
+      b.addEventListener('click', () => say({t: 'assumir'}));
+      rows.push(row('', '', b));
+    }
+    list.replaceChildren(...rows);
     if (on && !can) app.say(map ? 'Você está assistindo. Arraste para girar e olhar por conta própria.' : 'Esperando quem apresenta abrir o mapa.');
   }
 
   // ---------- mapa ----------
   const digest = async f => [...new Uint8Array(await crypto.subtle.digest('SHA-256', await f.arrayBuffer()))].map(b => b.toString(16).padStart(2, '0')).join('');
   net.map = async f => {
-    if (me.papel !== 'apresentador') return;
+    if (!lead) return;
     if (f.size > 8 * PART) return app.say('Na sala, o mapa pode ter até 16 MB.');
     const h = await digest(f), post = (q, body) => fetch(`/api/mapa?h=${h}${q}`, {method: 'POST', headers: auth(), body});
     const parts = Math.ceil(f.size / PART);
@@ -113,7 +165,7 @@ export async function start(app) {
         if (seen) onCamera(seen); // abrir o mapa volta a câmera ao início
         app.remote([], app.items().map(i => i.id));
       }
-      $('convite').hidden = Boolean(map) || me.papel !== 'apresentador';
+      $('convite').hidden = Boolean(map) || !lead;
       if (items) {
         const now = new Set(items.map(i => i.id));
         app.remote(items, app.items().filter(i => !now.has(i.id)).map(i => i.id));
@@ -159,7 +211,7 @@ export async function start(app) {
     camAt = performance.now();
     say({t: 'camera', c, local});
   };
-  net.frame = () => { if (me.papel === 'apresentador' && !camTimer) camTimer = setTimeout(sendCam, Math.max(0, 200 - (performance.now() - camAt))); };
+  net.frame = () => { if (lead && !camTimer) camTimer = setTimeout(sendCam, Math.max(0, 200 - (performance.now() - camAt))); };
 
   // ---------- o que as outras fazem ----------
   function onTrace(m) {
@@ -174,26 +226,30 @@ export async function start(app) {
   let seen = null;
   function onCamera(m) {
     seen = m;
-    if (!follow || me.papel === 'apresentador') return;
+    if (!follow || lead) return;
     controls.minDistance = 6;
     app.moveCamera(camera.position.clone().fromArray(m.c), controls.target.clone().fromArray(m.c, 3), 260);
     app.say(m.local ? `Quem apresenta abriu: ${m.local}` : can ? '' : 'Você está assistindo. Arraste para girar e olhar por conta própria.');
   }
-  const loose = e => { if (follow && me.papel !== 'apresentador' && e.target === canvas && (e.type === 'wheel' || !can || app.tool() === 'girar' || e.button)) { setFollow(false); app.stopCamera(); } };
+  const loose = e => { if (follow && !lead && e.target === canvas && (e.type === 'wheel' || !can || app.tool() === 'girar' || e.button)) { setFollow(false); app.stopCamera(); } };
   addEventListener('pointerdown', loose, true);
   addEventListener('wheel', loose, {capture: true, passive: true});
 
   function onMessage(m) {
-    if (m.t === 'estado') { me = m.eu; can = me.papel === 'apresentador'; wait = 1000; lastCam = ''; showMap(m.mapa, m.itens); paint(); }
+    if (m.t === 'estado') { me = m.eu; hold(''); can = me.chave; wait = 1000; lastCam = ''; showMap(m.mapa, m.itens); paint(); }
     else if (m.t === 'gente') {
       const more = m.gente.length > people.length;
+      const asked = (m.fila?.length ?? 0) > queue.length, could = can, mine = m.gente.find(p => p.id === me.id);
       people = m.gente;
-      const could = can;
-      can = me.papel === 'apresentador' || Boolean(people.find(p => p.id === me.id)?.pode);
+      queue = m.fila ?? [];
+      lead = Boolean(mine?.lider);
+      can = Boolean(mine?.pode);
+      if (asked) { list.hidden = false; bar.setAttribute('aria-expanded', 'true'); }
       if (could && !can) app.pick('girar');
       paint();
-      if (!could && can && me.papel !== 'apresentador') { app.pick('risco'); }
-      if (more && me.papel === 'apresentador') { lastCam = ''; net.frame(); } // quem chega já vê o mesmo ponto
+      $('convite').hidden = Boolean(map) || !lead;
+      if (!could && can && !lead) { app.pick('risco'); }
+      if (more && lead) { lastCam = ''; net.frame(); } // quem chega já vê o mesmo ponto
     }
     else if (m.t === 'ops') loading.then(() => { if (m.h === map?.h) app.remote(m.add, m.del); });
     else if (m.t === 'ok') pending.delete(m.n);
@@ -202,7 +258,10 @@ export async function start(app) {
     else if (m.t === 'camera') onCamera(m);
     else if (m.t === 'mapa' && !(map?.own && map.h === m.mapa.h)) showMap(m.mapa, null).then(() => ws.close()); // reconecta para buscar os riscos deste mapa
     else if (m.t === 'mapa') ws.close();
-    else if (m.t === 'fora') { try { sessionStorage.removeItem('sala:token'); } catch {} location.reload(); }
+    else if (m.t === 'espera') { if (!me.known) hold('Pedido enviado', 'Quem apresenta precisa aprovar a sua entrada. Deixe esta página aberta.'); }
+    else if (m.t === 'recusado') { stop = true; forget(); app.clear(); hold('Você não está nesta sala', 'Quem apresenta recusou ou encerrou a sua entrada.', true); }
+    else if (m.t === 'cheia') { wait = 15000; hold('A sala está cheia', 'Vamos tentar de novo em alguns segundos.'); }
+    else if (m.t === 'fora') { stop = true; forget(); location.reload(); }
   }
   // A Vercel encerra cada conexão em alguns minutos: reconectar faz parte do uso normal.
   function connect() {
@@ -211,6 +270,7 @@ export async function start(app) {
     mine.addEventListener('open', () => mine.send(JSON.stringify({t: 'entrar', token})));
     mine.addEventListener('message', e => { if (mine === ws) onMessage(JSON.parse(e.data)); });
     mine.addEventListener('close', () => {
+      if (stop) return;
       const quick = Boolean(me.id);
       me = {...me, id: undefined};
       setTimeout(paint, 1500);
@@ -220,6 +280,6 @@ export async function start(app) {
   }
   app.sample();
   $('convite').hidden = true;
-  app.say('Entrando na sala…');
+  hold('Entrando na sala…', '');
   connect();
 }

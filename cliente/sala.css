@@ -9,9 +9,15 @@
 #sala{display:flex;gap:6px;align-items:center;font-size:14px}
 #sala::before{content:"";width:10px;height:10px;border-radius:50%;background:#ff6a5c}
 #sala.ligada::before{background:#5fe08a}
-#gente{position:absolute;right:16px;top:12px;z-index:2;width:min(300px,calc(100% - 32px));max-height:calc(100% - 24px);overflow:auto;margin:0;padding:12px 14px;list-style:none;background:#0c2f38f2;border-radius:10px;font-size:14px}
+#sala.pedidos{background:var(--hot);color:#14262b;font-weight:600}
+#gente{position:absolute;right:16px;top:12px;z-index:2;width:min(380px,calc(100% - 32px));max-height:calc(100% - 24px);overflow:auto;margin:0;padding:12px 14px;list-style:none;background:#0c2f38f2;border-radius:10px;font-size:14px}
 #gente li{display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:44px}
 #gente span{overflow-wrap:anywhere}
 .assiste #ferramentas,.assiste #cores,.assiste #desfazer,.assiste #refazer,.assiste #limpar{display:none}
 .time header .file,.time #convite{display:none!important}
 #exemplo{display:none!important}
+#gente div{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:6px;flex:none}
+#espera{position:fixed;inset:0;z-index:4;display:grid;place-items:center;padding:16px;background:#0c2f38}
+#espera div{width:min(400px,100%)}
+#espera h2{margin:0 0 8px;font-size:32px;line-height:1.05}
+#espera p{margin:0 0 16px;color:var(--soft)}

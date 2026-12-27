@@ -5,15 +5,18 @@ import {newRedis, readToken, ready, redis} from '../lib/base.mjs';
 import {cleanCamera, cleanItem, cleanTrace, okId} from '../lib/regras.mjs';
 
 // Cada instância fala com as próprias conexões; o Redis leva os avisos às outras instâncias.
-const HERE = crypto.randomBytes(4).toString('hex'), MAX_ITEMS = 3000;
+const HERE = crypto.randomBytes(4).toString('hex'), MAX_ITEMS = 3000, MAX_PEOPLE = 150;
 const server = http.createServer((req, res) => { res.statusCode = 426; res.end(); });
 const wss = new WebSocketServer({server, maxPayload: 400_000});
-const inside = new Set();
-let sub;
+const inside = new Set(), waiting = new Set(); // quem espera não recebe nada da sala
+let sub, listening;
 
 const send = (c, m) => { if (c.ws.readyState === 1) c.ws.send(JSON.stringify(m)); };
 function deliver(m, from) {
-  for (const c of inside) if (c.key !== from) send(c, m);
+  for (const c of inside) {
+    if (c.key === from) continue;
+    if (m.t === 'gente' && !c.lider) { const {fila, ...rest} = m; send(c, rest); } else send(c, m);
+  }
 }
 // "de" identifica a conexão de origem, que já tem o próprio risco na tela.
 async function tell(m, from) {
@@ -21,48 +24,90 @@ async function tell(m, from) {
   await redis().publish('sala', JSON.stringify({...m, _de: HERE}));
 }
 function listen() {
-  if (sub) return;
-  sub = newRedis().on('error', e => console.error('redis', e.message));
-  sub.subscribe('sala').catch(() => {});
-  sub.on('message', (_, raw) => {
-    const {_de, ...m} = JSON.parse(raw);
-    if (_de === HERE) return;
-    if (m.t === 'gente') refreshRights().catch(() => {});
-    deliver(m);
-  });
+  return listening ??= (async () => {
+    sub = newRedis().on('error', e => console.error('redis', e.message));
+    // Em fila: uma remoção vale antes do próximo risco.
+    let line = Promise.resolve();
+    sub.on('message', (_, raw) => {
+      line = line.then(async () => {
+        const {_de, ...m} = JSON.parse(raw);
+        if (_de === HERE) return;
+        if (m.t === 'gente') await refreshRights();
+        deliver(m);
+      }).catch(e => console.error(e));
+    });
+    await sub.subscribe('sala');
+  })().catch(e => { listening = null; sub.disconnect(); throw e; });
+}
+async function rights() {
+  const [dono, ok, no, free] = await Promise.all([redis().get('sala:dono'), redis().smembers('sala:aprovados'), redis().smembers('sala:recusados'), redis().smembers('sala:liberados')]);
+  const yes = new Set(ok), out = new Set(no), draw = new Set(free);
+  return eu => {
+    const key = eu.papel === 'apresentador';
+    return {lider: key && eu.id === dono, dentro: key || yes.has(eu.id), fora: !key && out.has(eu.id), pode: key || (yes.has(eu.id) && draw.has(eu.id))};
+  };
 }
 async function people() {
-  const all = await redis().hgetall('sala:gente'), now = Date.now(), list = [], gone = [];
+  const all = await redis().hgetall('sala:gente'), now = Date.now(), gone = [], seen = new Map(), of = await rights();
   for (const [k, v] of Object.entries(all)) {
     const p = JSON.parse(v);
-    if (now - p.visto > 70_000) gone.push(k); else list.push(p);
+    if (now - p.visto > 70_000) gone.push(k); else seen.set(p.id, p);
   }
   if (gone.length) await redis().hdel('sala:gente', ...gone);
-  const free = new Set(await redis().smembers('sala:liberados'));
-  const seen = new Map();
-  for (const p of list) seen.set(p.id, {id: p.id, nome: p.nome, papel: p.papel, pode: p.papel === 'apresentador' || free.has(p.id)});
-  return [...seen.values()];
+  const gente = [], fila = [];
+  for (const p of seen.values()) {
+    const r = of(p);
+    if (r.dentro) gente.push({id: p.id, nome: p.nome, lider: r.lider, chave: p.papel === 'apresentador', pode: r.pode});
+    else if (!r.fora) fila.push({id: p.id, nome: p.nome});
+  }
+  return {gente, fila};
 }
+// Confere no Redis quem pode o quê e move as conexões desta instância entre a espera e a sala.
 async function refreshRights() {
-  const free = new Set(await redis().smembers('sala:liberados'));
-  for (const c of inside) c.pode = c.eu.papel === 'apresentador' || free.has(c.eu.id);
+  const of = await rights();
+  for (const c of [...inside, ...waiting]) {
+    const r = of(c.eu);
+    c.lider = r.lider;
+    c.pode = r.pode;
+    if (r.fora || (inside.has(c) && !r.dentro)) {
+      inside.delete(c);
+      waiting.delete(c);
+      send(c, {t: 'recusado'});
+      c.ws.close(4003);
+    } else if (r.dentro && waiting.has(c)) await admit(c);
+  }
 }
 const beat = c => redis().hset('sala:gente', c.key, JSON.stringify({id: c.eu.id, nome: c.eu.nome, papel: c.eu.papel, visto: Date.now()}));
-async function tellPeople() { await refreshRights(); await tell({t: 'gente', gente: await people()}); }
+async function tellPeople() { await refreshRights(); await tell({t: 'gente', ...await people()}); }
 const itemsKey = async () => `sala:itens:${JSON.parse(await redis().get('sala:mapa') ?? 'null')?.h ?? 'nenhum'}`;
 
+// O primeiro com a senha de apresentador conduz a sala. O lugar só vaga 90 segundos depois que ele some,
+// e só passa para alguém que também tenha essa senha.
+async function lead(c) {
+  if (c.eu.papel !== 'apresentador') return false;
+  if (await redis().set('sala:dono', c.eu.id, 'EX', 90, 'NX')) return true;
+  if (await redis().get('sala:dono') === c.eu.id) await redis().expire('sala:dono', 90);
+  return false;
+}
+async function admit(c) {
+  waiting.delete(c);
+  inside.add(c); // antes de ler o estado, para não perder o que chegar no meio
+  const mapa = JSON.parse(await redis().get('sala:mapa') ?? 'null');
+  const itens = (await redis().hvals(await itemsKey())).map(v => JSON.parse(v)).sort((a, b) => a.q - b.q).map(({q, ...i}) => i);
+  send(c, {t: 'estado', eu: {id: c.eu.id, chave: c.eu.papel === 'apresentador'}, mapa, itens});
+}
 async function enter(c, m) {
   const eu = readToken(m.token);
   if (!eu) { send(c, {t: 'fora'}); return c.ws.close(4001); }
+  await listen();
+  if (await redis().hlen('sala:gente') >= MAX_PEOPLE) { send(c, {t: 'cheia'}); return c.ws.close(4013); }
   c.eu = eu;
-  listen();
+  await lead(c);
   await beat(c);
-  inside.add(c); // antes de ler o estado, para não perder o que chegar no meio
-  await refreshRights();
-  const mapa = JSON.parse(await redis().get('sala:mapa') ?? 'null');
-  const itens = (await redis().hvals(await itemsKey())).map(v => JSON.parse(v)).sort((a, b) => a.q - b.q).map(({q, ...i}) => i);
-  send(c, {t: 'estado', eu: {id: eu.id, papel: eu.papel}, mapa, itens});
-  await tellPeople();
+  if (c.ws.readyState !== 1) return redis().hdel('sala:gente', c.key);
+  waiting.add(c);
+  send(c, {t: 'espera'});
+  await tellPeople(); // quem já está aprovado entra aqui
 }
 async function onOps(c, m) {
   const n = Number(m.n), add = Array.isArray(m.add) ? m.add : [], del = Array.isArray(m.del) ? m.del.filter(okId) : [];
@@ -77,28 +122,37 @@ async function onOps(c, m) {
   send(c, {t: 'ok', n});
   await tell({t: 'ops', h: m.h, add: good, del}, c.key);
 }
+async function decide(m) {
+  const [aprovados, recusados, liberados] = ['sala:aprovados', 'sala:recusados', 'sala:liberados'], tx = redis().multi();
+  if (m.acao === 'aprovar') tx.sadd(aprovados, m.id).srem(recusados, m.id);
+  else if (m.acao === 'remover') tx.sadd(recusados, m.id).srem(aprovados, m.id).srem(liberados, m.id);
+  else if (m.acao === 'liberar') tx.sadd(liberados, m.id);
+  else if (m.acao === 'bloquear') tx.srem(liberados, m.id);
+  else return;
+  for (const k of [aprovados, recusados, liberados]) tx.expire(k, 86400);
+  await tx.exec();
+  await tellPeople();
+}
 async function onMessage(c, m) {
   if (!c.eu) return m.t === 'entrar' && !c.trying ? (c.trying = true, enter(c, m)) : undefined;
+  if (!inside.has(c)) return;
   if (m.t === 'ops') return onOps(c, m);
   if (m.t === 'traco' && c.pode) { const x = cleanTrace(m); return x && tell({t: 'traco', ...x}, c.key); }
-  if (c.eu.papel !== 'apresentador') return;
+  if (m.t === 'assumir' && c.eu.papel === 'apresentador') { await redis().set('sala:dono', c.eu.id, 'EX', 90); return tellPeople(); }
+  if (!c.lider) return;
   if (m.t === 'camera') { const x = cleanCamera(m); return x && tell({t: 'camera', ...x}, c.key); }
-  if (m.t === 'liberar' && /^[0-9a-f]{12}$/.test(m.id)) {
-    await (m.pode ? redis().sadd('sala:liberados', m.id) : redis().srem('sala:liberados', m.id));
-    await redis().expire('sala:liberados', 86400);
-    return tellPeople();
-  }
+  if (m.t === 'decidir' && typeof m.id === 'string' && /^[0-9a-f]{12}$/.test(m.id) && m.id !== c.eu.id) return decide(m);
 }
 
 wss.on('connection', ws => {
-  const c = {ws, key: crypto.randomBytes(6).toString('hex'), pode: false, alive: true, busy: Promise.resolve(), count: 0};
+  const c = {ws, key: crypto.randomBytes(6).toString('hex'), pode: false, lider: false, alive: true, busy: Promise.resolve(), count: 0};
   const late = setTimeout(() => { if (!c.eu) ws.close(4001); }, 10_000);
   const limit = setInterval(() => { c.count = 0; }, 1000);
   const pulse = setInterval(() => {
     if (!c.alive) return ws.terminate();
     c.alive = false;
     ws.ping();
-    if (c.eu) beat(c).catch(() => {});
+    if (c.eu) beat(c).then(() => lead(c)).then(took => (took ? tellPeople() : refreshRights())).catch(() => {});
   }, 25_000);
   ws.on('pong', () => { c.alive = true; });
   ws.on('message', raw => {
@@ -112,7 +166,8 @@ wss.on('connection', ws => {
   ws.on('error', () => {});
   ws.on('close', () => {
     clearTimeout(late); clearInterval(limit); clearInterval(pulse);
-    if (inside.delete(c)) redis().hdel('sala:gente', c.key).then(tellPeople).catch(() => {});
+    const was = [inside.delete(c), waiting.delete(c)].includes(true);
+    if (was || c.eu) redis().hdel('sala:gente', c.key).then(tellPeople).catch(() => {});
   });
   if (!ready) ws.close(1011);
 });
