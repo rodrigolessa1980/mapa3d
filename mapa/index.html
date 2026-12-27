@@ -9,13 +9,13 @@
 :root{color-scheme:dark;--bar:#0c2f38;--ink:#f2f7f4;--soft:#a9c6c6;--hot:#ffd23f}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%;margin:0;overflow:hidden}
-body{background:#12505c;color:var(--ink);font:16px/1.4 "Segoe UI",system-ui,sans-serif;display:flex;flex-direction:column}
+body{height:100dvh;background:#12505c;color:var(--ink);font:16px/1.4 "Segoe UI",system-ui,sans-serif;display:flex;flex-direction:column}
 header{display:flex;flex-wrap:wrap;gap:4px 18px;align-items:center;padding:8px 16px;background:var(--bar)}
 h1{font-size:20px;margin:0;line-height:1.1}
 #mapa{color:var(--soft);font-size:14px;flex:1 1 160px}
 #mapa a{color:inherit}
 main{position:relative;flex:1}
-canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;outline-offset:-3px}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;outline-offset:-3px}
 nav{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 16px;background:var(--bar)}
 nav>div{display:flex;flex-wrap:wrap;gap:4px;padding-right:10px}
 button,.file{font:inherit;font-size:14px;min-height:44px;padding:0 12px;border:0;border-radius:8px;background:#17444f;color:var(--ink);cursor:pointer;display:inline-flex;align-items:center}
@@ -39,6 +39,24 @@ button:disabled{opacity:.4;cursor:default}
 #convite div{display:flex;flex-wrap:wrap;gap:8px}
 #convite .file{background:var(--hot);color:#14262b;font-weight:600}
 #aviso:empty,[hidden]{display:none!important}
+/* Celular: o mapa fica com quase toda a tela, e todas as ferramentas à vista. */
+@media (max-width:700px),(max-height:500px){
+  h1,.tipos{display:none}
+  header{padding:6px 8px;gap:4px 6px}
+  #mapa{order:9;flex:1 1 100%;font-size:11px;line-height:1.25}
+  nav{padding:6px 8px;gap:6px;flex-wrap:nowrap;overflow-x:auto}
+  nav>div{flex:none;flex-wrap:nowrap;padding:0}
+  nav button{flex:none}
+  #aviso{left:8px;top:8px;max-width:calc(100% - 16px);font-size:13px;padding:6px 10px}
+}
+@media (max-width:700px) and (min-height:501px){
+  nav{flex-wrap:wrap;gap:4px}
+  nav>div:not(#ferramentas){display:contents}
+  nav button:not(.cor){font-size:12px;padding:0 7px}
+  #ferramentas{flex:1 1 100%;display:grid;grid-template-columns:repeat(4,1fr)}
+  #ferramentas button{padding:0 2px;font-size:13px;line-height:1.15;justify-content:center}
+}
+@media (max-height:500px){#mapa{order:0;flex:1 1 160px}}
 </style>
 <script type="importmap">{"imports":{"three":"./vendor/build/three.module.min.js","three/addons/":"./vendor/jsm/"}}</script>
 </head>
@@ -46,7 +64,7 @@ button:disabled{opacity:.4;cursor:default}
 <header>
   <h1>Mapa tático 3D</h1>
   <span id="mapa">Carregando o mapa…</span>
-  <label class="file">Abrir mapa (GLB, ZIP ou imagem)<input id="arquivo" type="file" accept=".glb,.zip,image/png,image/jpeg,image/webp"></label>
+  <label class="file">Abrir mapa<span class="tipos">&nbsp;(GLB, ZIP ou imagem)</span><input id="arquivo" type="file" accept=".glb,.zip,image/png,image/jpeg,image/webp"></label>
 </header>
 <main><canvas id="tela" tabindex="0" aria-label="Mapa 3D"></canvas><input id="nome" type="text" maxlength="28" placeholder="Nome do local" aria-label="Nome do local" autocomplete="off" hidden><div id="local" hidden><b id="local-nome"></b><button id="volta">Voltar ao mapa inteiro</button></div><div id="aviso" role="status"></div>
 <section id="convite" hidden><h2>Abra o seu mapa</h2><p>Escolha o arquivo do modelo (GLB ou ZIP) ou uma imagem do mapa. Ele fica só neste navegador e volta sozinho da próxima vez.</p>
@@ -536,9 +554,10 @@ canvas.addEventListener('dblclick', e => {
 });
 
 // ---------- ferramentas ----------
+const touch = matchMedia('(pointer: coarse)').matches;
 const TOOLS = [
-  ['girar', 'Girar', 'Clique em um nome para abrir o local. Clique duplo abre qualquer ponto. Arraste para girar.'],
-  ['risco', 'Riscar', 'Arraste para riscar. Botão direito gira o mapa e a roda aproxima.'],
+  ['girar', 'Girar', touch ? 'Um dedo gira. Dois dedos movem e aproximam. Toque em um nome para abrir o local.' : 'Clique em um nome para abrir o local. Clique duplo abre qualquer ponto. Arraste para girar.'],
+  ['risco', 'Riscar', touch ? 'Um dedo risca. Dois dedos giram e aproximam o mapa.' : 'Arraste para riscar. Botão direito gira o mapa e a roda aproxima.'],
   ['seta', 'Seta', 'Arraste pelo caminho da rota. A ponta fica onde você soltar.'],
   ['pino', 'Jogador', 'Clique para pôr os jogadores 1 a 4, na cor escolhida.'],
   ['inimigo', 'Inimigo', 'Clique onde o inimigo está.'],
@@ -557,7 +576,7 @@ function pick(id) {
   COLORS.forEach(([, c], i) => $('cor-' + i).setAttribute('aria-pressed', c === color));
   const spin = id === 'girar';
   controls.mouseButtons = {LEFT: spin ? THREE.MOUSE.ROTATE : null, MIDDLE: THREE.MOUSE.PAN, RIGHT: spin ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE};
-  controls.touches = {ONE: spin ? THREE.TOUCH.ROTATE : null, TWO: THREE.TOUCH.DOLLY_ROTATE};
+  controls.touches = {ONE: spin ? THREE.TOUCH.ROTATE : null, TWO: spin ? THREE.TOUCH.DOLLY_PAN : THREE.TOUCH.DOLLY_ROTATE};
   canvas.style.cursor = spin ? 'grab' : 'crosshair';
   hint();
 }
@@ -601,7 +620,7 @@ function near(it, e) {
     const sx = (v.x + 1) / 2 * r.width, sy = (1 - v.y) / 2 * r.height - (it.t === 'pino' ? 22 : 0);
     const ax = px ?? sx, ay = py ?? sy, dx = sx - ax, dy = sy - ay;
     const k = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
-    if (Math.hypot(x - ax - k * dx, y - ay - k * dy) < (it.t === 'pino' ? 24 : 12)) return true;
+    if (Math.hypot(x - ax - k * dx, y - ay - k * dy) < (it.t === 'pino' ? 24 : touch ? 20 : 12)) return true;
     px = sx; py = sy;
   }
   return false;
@@ -685,29 +704,30 @@ function erase(e) {
   if (left.length === items.length) return;
   if (stroke.erased) undo.at(-1).del.push(...change(left).del); else { stroke.erased = true; commit(left); }
 }
+function putPin(e) {
+  const h = hit(e);
+  if (!h) return;
+  const foe = tool === 'inimigo';
+  const used = new Set(items.filter(i => i.t === 'pino' && i.cor === color && i.txt !== 'X').map(i => i.txt));
+  const txt = foe ? 'X' : ['1', '2', '3', '4'].find(n => !used.has(n));
+  if (!txt) return say('Os quatro jogadores desta cor já estão no mapa. Apague um ou troque a cor.');
+  commit([...items, {t: 'pino', cor: foe ? '#ff4b3e' : color, txt, p: h.toArray().map(n => +n.toFixed(2))}]);
+}
 canvas.addEventListener('pointerdown', e => {
+  if (e.isPrimary) fingers.clear(); // é o primeiro dedo: esquece um toque que o celular não avisou que acabou
   fingers.add(e.pointerId);
   press = e.button === 0 && fingers.size === 1 && !editing ? {x: e.clientX, y: e.clientY, tool} : null;
-  if (fingers.size > 1) { if (stroke) { stroke.p = []; preview(); stroke = null; } return; }
+  if (fingers.size > 1) { if (stroke) { net.traceEnd(stroke); stroke.p = []; preview(); stroke = null; } return; }
   if (tool === 'girar' || e.button !== 0 || !world) return;
   if (editing) { e.preventDefault(); closeName(true); return; }
   if (tool === 'nome') {
     const old = nameAt(e);
     if (old) { e.preventDefault(); fingers.delete(e.pointerId); askName(old.p, old); return; }
   }
-  if (tool === 'pino' || tool === 'inimigo') {
-    const h = hit(e);
-    if (!h) return;
-    const foe = tool === 'inimigo';
-    const used = new Set(items.filter(i => i.t === 'pino' && i.cor === color && i.txt !== 'X').map(i => i.txt));
-    const txt = foe ? 'X' : ['1', '2', '3', '4'].find(n => !used.has(n));
-    if (!txt) return say('Os quatro jogadores desta cor já estão no mapa. Apague um ou troque a cor.');
-    commit([...items, {t: 'pino', cor: foe ? '#ff4b3e' : color, txt, p: h.toArray().map(n => +n.toFixed(2))}]);
-    return;
-  }
+  if (tool === 'pino' || tool === 'inimigo') return; // sai ao soltar, para dois dedos não deixarem marcador
   canvas.setPointerCapture(e.pointerId);
   stroke = {id: e.pointerId, tool, p: [], cor: tool === 'laser' ? '#ff2bd6' : tool === 'nome' ? '#ffffff' : color, laser: tool === 'laser'};
-  if (tool === 'borracha') erase(e); else addPath(e);
+  if (tool !== 'borracha') addPath(e); else if (e.pointerType === 'mouse') erase(e);
 });
 canvas.addEventListener('pointermove', e => {
   if (!e.buttons) canvas.style.cursor = OPENS.includes(tool) && placeAt(e) ? 'pointer' : tool === 'girar' ? 'grab' : 'crosshair';
@@ -719,7 +739,8 @@ canvas.addEventListener('pointermove', e => {
 });
 const OPENS = ['girar', 'risco', 'seta', 'laser']; // nestas ferramentas, um clique parado em um nome abre o local
 function end(e) {
-  const click = e.type === 'pointerup' && press && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 5 && OPENS.includes(press.tool);
+  const click = e.type === 'pointerup' && press && Math.hypot(e.clientX - press.x, e.clientY - press.y) < (e.pointerType === 'mouse' ? 5 : 12) && OPENS.includes(press.tool);
+  if (e.type === 'pointerup' && press && press.tool === tool && (tool === 'pino' || tool === 'inimigo')) putPin({clientX: press.x, clientY: press.y});
   press = null;
   fingers.delete(e.pointerId);
   const go = click && placeAt(e);
@@ -731,7 +752,8 @@ function end(e) {
   const s = stroke;
   net.traceEnd(s);
   if (s.laser) { const o = s.o; if (o) setTimeout(() => { layer.remove(o); dispose(o); draw(); }, 1200); }
-  else if (s.tool !== 'borracha') {
+  else if (s.tool === 'borracha') { if (e.type === 'pointerup') erase(e); }
+  else {
     const p = s.p;
     s.p = []; preview();
     if (s.tool === 'nome') finishName({p}, e);

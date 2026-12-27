@@ -87,6 +87,15 @@ async function refreshRights() {
   }
 }
 const beat = c => redis().hset('sala:gente', c.key, JSON.stringify({id: c.eu.id, nome: c.eu.nome, papel: c.eu.papel, visto: Date.now()}));
+// Se um aviso entre instâncias se perder, a pessoa descobre a mudança aqui, em até 25 segundos.
+async function catchUp(c) {
+  const before = `${c.pode}${c.lider}`;
+  await refreshRights();
+  if (inside.has(c) && before !== `${c.pode}${c.lider}`) {
+    const {gente, fila} = await people();
+    send(c, {t: 'gente', gente, ...(c.lider && {fila})});
+  }
+}
 async function tellPeople() { await refreshRights(); await tell({t: 'gente', ...await people()}); }
 const itemsKey = async () => `sala:itens:${JSON.parse(await redis().get('sala:mapa') ?? 'null')?.h ?? 'nenhum'}`;
 
@@ -180,7 +189,7 @@ wss.on('connection', ws => {
     if (!c.alive) return ws.terminate();
     c.alive = false;
     ws.ping();
-    if (c.eu) beat(c).then(() => lead(c)).then(took => (took ? tellPeople() : refreshRights())).catch(() => {});
+    if (c.eu) beat(c).then(() => lead(c)).then(took => (took ? tellPeople() : catchUp(c))).catch(() => {});
   }, 25_000);
   ws.on('pong', () => { c.alive = true; });
   ws.on('message', raw => {

@@ -78,6 +78,8 @@ export async function start(app) {
   const bar = document.createElement('button'), list = document.createElement('ul'), track = document.createElement('button');
   bar.id = 'sala'; list.id = 'gente'; list.hidden = true; track.id = 'seguir';
   bar.setAttribute('aria-expanded', 'false');
+  const state = document.createElement('span'); // o que esta pessoa pode fazer, sempre à vista
+  state.id = 'estado'; state.hidden = true;
   const quit = document.createElement('button'), ask = document.createElement('dialog');
   quit.id = 'encerrar'; quit.hidden = true; quit.textContent = 'Encerrar treino';
   ask.id = 'confirma';
@@ -88,33 +90,42 @@ export async function start(app) {
   document.body.append(ask);
   quit.addEventListener('click', () => { ask.returnValue = ''; ask.showModal(); });
   ask.addEventListener('close', () => { if (ask.returnValue === 'sim') say({t: 'encerrar'}); });
-  document.querySelector('header').append(track, bar, quit);
+  document.querySelector('header').append(track, state, bar, quit);
   document.querySelector('main').append(list);
   bar.addEventListener('click', () => { list.hidden = !list.hidden; bar.setAttribute('aria-expanded', String(!list.hidden)); });
-  const setFollow = on => { follow = on; track.setAttribute('aria-pressed', String(on)); track.textContent = on ? 'Seguindo quem apresenta' : 'Seguir quem apresenta'; };
-  track.addEventListener('click', () => setFollow(!follow));
+  const setFollow = on => { follow = on; track.setAttribute('aria-pressed', String(on)); track.innerHTML = `${on ? 'Seguindo' : 'Seguir'}<span class="tipos">&nbsp;quem apresenta</span>`; };
+  track.addEventListener('click', () => { setFollow(!follow); if (follow && seen) onCamera(seen); });
   setFollow(true);
   function paint() {
     const on = ws?.readyState === 1 && me.id;
     bar.classList.toggle('ligada', Boolean(on));
     bar.classList.toggle('pedidos', queue.length > 0);
-    bar.textContent = on && queue.length ? `${queue.length} ${queue.length === 1 ? 'pedido' : 'pedidos'} para entrar` : on ? `Ao vivo: ${people.length} ${people.length === 1 ? 'pessoa' : 'pessoas'}` : 'Reconectando…';
+    bar.innerHTML = on && queue.length ? `${queue.length} ${queue.length === 1 ? 'pedido' : 'pedidos'} para entrar` : on ? `Ao vivo: ${people.length}<span class="tipos">&nbsp;${people.length === 1 ? 'pessoa' : 'pessoas'}</span>` : 'Reconectando…';
     track.hidden = lead;
+    state.hidden = lead || !on;
+    state.className = can ? 'pode' : '';
+    state.textContent = can ? 'Você pode riscar' : 'Você só assiste';
     quit.hidden = !lead || !on;
     if (quit.hidden && ask.open) ask.close('nao');
     document.body.classList.toggle('time', !lead);
     document.body.classList.toggle('assiste', !can);
+    // Ao lado do nome fica o estado; nos botões, só o que acontece ao clicar.
     const row = (name, note, ...buttons) => {
       const li = document.createElement('li'), t = document.createElement('span'), side = document.createElement('div');
       t.textContent = name;
-      side.append(note, ...buttons);
+      if (note) {
+        const s = document.createElement('small');
+        s.textContent = note;
+        if (note !== 'Só assiste') s.className = 'pode';
+        t.append(s);
+      }
+      side.append(...buttons);
       li.append(t, side);
       return li;
     };
-    const act = (text, id, acao, on) => {
+    const act = (text, id, acao) => {
       const b = document.createElement('button');
       b.textContent = text;
-      if (on !== undefined) b.setAttribute('aria-pressed', String(on));
       b.addEventListener('click', () => say({t: 'decidir', id, acao}));
       return b;
     };
@@ -127,8 +138,9 @@ export async function start(app) {
     }
     for (const p of people) {
       const name = p.nome + (p.id === me.id ? ' (você)' : '');
-      if (lead && !p.chave) rows.push(row(name, '', act(p.pode ? 'Pode riscar' : 'Deixar riscar', p.id, p.pode ? 'bloquear' : 'liberar', p.pode), act('Remover', p.id, 'remover')));
-      else rows.push(row(name, p.lider ? 'Apresenta' : p.pode ? 'Pode riscar' : 'Assiste'));
+      const note = p.lider ? 'Apresenta' : p.pode ? 'Pode riscar' : 'Só assiste';
+      if (lead && !p.chave) rows.push(row(name, note, act(p.pode ? 'Tirar permissão' : 'Deixar riscar', p.id, p.pode ? 'bloquear' : 'liberar'), act('Remover', p.id, 'remover')));
+      else rows.push(row(name, note));
     }
     if (me.chave && !lead) {
       const b = document.createElement('button');
@@ -240,20 +252,32 @@ export async function start(app) {
     if (old?.o) app.unline(old.o);
     traces.set(m.id, {p, laser: m.laser, o: p.length >= 6 ? app.line(p, m.cor, m.laser ? 8 : 5) : null, timer: setTimeout(drop, 8000)});
   }
-  let seen = null;
+  let seen = null, at = '';
   function onCamera(m) {
     seen = m;
     if (!follow || lead) return;
     controls.minDistance = 6;
     app.moveCamera(camera.position.clone().fromArray(m.c), controls.target.clone().fromArray(m.c, 3), 260);
+    if (m.local === at) return;
+    at = m.local;
     app.say(m.local ? `Quem apresenta abriu: ${m.local}` : can ? '' : 'Você está assistindo. Arraste para girar e olhar por conta própria.');
   }
-  const loose = e => { if (follow && !lead && e.target === canvas && (e.type === 'wheel' || !can || app.tool() === 'girar' || e.button)) { setFollow(false); app.stopCamera(); } };
+  // Quem mexe no mapa ou risca fica com a própria câmera, até tocar em "Seguir quem apresenta".
+  const free = () => { if (follow && !lead) { setFollow(false); app.stopCamera(); } };
+  const loose = e => { if (e.target === canvas) free(); };
+  for (const id of ['topo', 'tres', 'virar']) $(id).addEventListener('click', free, true);
   addEventListener('pointerdown', loose, true);
   addEventListener('wheel', loose, {capture: true, passive: true});
 
+  let shine;
+  function news(text) {
+    app.say(text);
+    $('aviso').className = can ? 'novo pode' : 'novo';
+    clearTimeout(shine);
+    shine = setTimeout(() => { $('aviso').className = ''; }, 6000);
+  }
   function onMessage(m) {
-    if (m.t === 'estado') { me = m.eu; if (map || !m.mapa) hold(''); can = me.chave; wait = 1000; lastCam = ''; showMap(m.mapa, m.itens); paint(); }
+    if (m.t === 'estado') { me = m.eu; if (map || !m.mapa) hold(''); can ||= me.chave; wait = 1000; lastCam = ''; showMap(m.mapa, m.itens); paint(); }
     else if (m.t === 'gente') {
       const more = m.gente.length > people.length;
       const asked = (m.fila?.length ?? 0) > queue.length, could = can, mine = m.gente.find(p => p.id === me.id);
@@ -264,8 +288,9 @@ export async function start(app) {
       if (asked) { list.hidden = false; bar.setAttribute('aria-expanded', 'true'); }
       if (could && !can) app.pick('girar');
       paint();
+      if (could && !can) news('Quem apresenta tirou a sua permissão de riscar.');
       $('convite').hidden = Boolean(map) || !lead;
-      if (!could && can && !lead) { app.pick('risco'); }
+      if (!could && can && !lead) { app.pick('risco'); news('Agora você pode riscar! ' + $('aviso').textContent); }
       if (more && lead) { lastCam = ''; net.frame(); } // quem chega já vê o mesmo ponto
     }
     else if (m.t === 'ops') loading.then(() => { if (m.h === map?.h) app.remote(m.add, m.del); });
