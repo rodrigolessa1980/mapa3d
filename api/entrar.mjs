@@ -1,7 +1,19 @@
 import crypto from 'node:crypto';
 import {answer, bySite, listedName, makeToken, problem, readTicket, ready, redis, roleFor} from '../lib/base.mjs';
 
-export const GET = async () => answer({site: bySite, erro: problem});
+// A tela de entrada avisa se o banco não responde. Um teste por minuto basta, para não gastar a cota do Redis.
+let bank, tested = 0;
+function bankProblem() {
+  if (Date.now() - tested > 60e3) {
+    tested = Date.now();
+    let late;
+    bank = Promise.race([redis().ping(), new Promise((_, no) => { late = setTimeout(no, 5000); })])
+      .then(() => '', () => 'O banco Redis não respondeu. Confira a conexão dele na Vercel.')
+      .finally(() => clearTimeout(late));
+  }
+  return bank;
+}
+export const GET = async () => answer({site: bySite, erro: problem || await bankProblem()});
 
 export async function POST(req) {
   if (!ready) return answer({erro: problem}, 503);
