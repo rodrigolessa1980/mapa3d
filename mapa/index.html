@@ -1,0 +1,799 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mapa tático 3D</title>
+<meta name="claude:search" content="Quadro tático em 3D para planejar jogadas em equipe. A pessoa gira um relevo de ilha, risca rotas, põe setas, marcadores de jogador e nomes dos locais com seta, aponta com laser, apaga e desfaz. Clicar no nome de um local abre aquele ponto em 3D na tela inteira. Abre um modelo GLB, um ZIP com glTF ou uma imagem de mapa do próprio computador. Visual de mar escuro com barra de ferramentas. Também: prancheta tática, telestrator, strategy board.">
+<style>
+:root{color-scheme:dark;--bar:#0c2f38;--ink:#f2f7f4;--soft:#a9c6c6;--hot:#ffd23f}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0;overflow:hidden}
+body{background:#12505c;color:var(--ink);font:16px/1.4 "Segoe UI",system-ui,sans-serif;display:flex;flex-direction:column}
+header{display:flex;flex-wrap:wrap;gap:4px 18px;align-items:center;padding:8px 16px;background:var(--bar)}
+h1{font-size:20px;margin:0;line-height:1.1}
+#mapa{color:var(--soft);font-size:14px;flex:1 1 160px}
+main{position:relative;flex:1}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;outline-offset:-3px}
+nav{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 16px;background:var(--bar)}
+nav>div{display:flex;flex-wrap:wrap;gap:4px;padding-right:10px}
+button,.file{font:inherit;font-size:14px;min-height:44px;padding:0 12px;border:0;border-radius:8px;background:#17444f;color:var(--ink);cursor:pointer;display:inline-flex;align-items:center}
+button:hover,.file:hover{background:#205a67}
+button[aria-pressed=true]{background:var(--hot);color:#14262b;font-weight:600}
+button:disabled{opacity:.4;cursor:default}
+:focus-visible,.file:focus-within{outline:3px solid #fff;outline-offset:2px}
+.cor{width:44px;padding:0;justify-content:center}
+.cor i{width:24px;height:24px;border-radius:50%;background:var(--c)}
+.cor[aria-pressed=true]{background:#fff}
+.file input{position:absolute;opacity:0;width:1px;height:1px}
+#aviso{position:absolute;left:16px;top:12px;max-width:min(420px,calc(100% - 32px));background:#0c2f38e6;padding:8px 12px;border-radius:8px;font-size:14px;pointer-events:none}
+#nome{position:absolute;width:190px;min-height:44px;padding:0 10px;font:inherit;border:2px solid var(--hot);border-radius:8px;background:#0c2f38;color:var(--ink);transform:translate(-50%,-50%)}
+#local{position:absolute;right:16px;top:12px;display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:6px 12px;max-width:calc(100% - 32px)}
+#local b{font-size:22px;text-shadow:0 1px 6px #000,0 0 2px #000}
+#volta{background:var(--hot);color:#14262b;font-weight:600}
+.perto #aviso{top:auto;bottom:12px}
+#convite{position:absolute;inset:0;margin:auto;width:min(420px,calc(100% - 32px));height:fit-content;padding:24px;border-radius:14px;background:#0c2f38f2}
+#convite h2{margin:0 0 6px;font-size:26px;line-height:1.1}
+#convite p{margin:0 0 16px;color:var(--soft)}
+#convite div{display:flex;flex-wrap:wrap;gap:8px}
+#convite .file{background:var(--hot);color:#14262b;font-weight:600}
+#aviso:empty,[hidden]{display:none!important}
+</style>
+<script type="importmap">{"imports":{"three":"./vendor/build/three.module.min.js","three/addons/":"./vendor/jsm/"}}</script>
+</head>
+<body>
+<header>
+  <h1>Mapa tático 3D</h1>
+  <span id="mapa">Carregando o mapa…</span>
+  <label class="file">Abrir mapa (GLB, ZIP ou imagem)<input id="arquivo" type="file" accept=".glb,.zip,image/png,image/jpeg,image/webp"></label>
+  <button id="exemplo" hidden>Voltar ao mapa inicial</button>
+</header>
+<main><canvas id="tela" tabindex="0" aria-label="Mapa 3D"></canvas><input id="nome" type="text" maxlength="28" placeholder="Nome do local" aria-label="Nome do local" autocomplete="off" hidden><div id="local" hidden><b id="local-nome"></b><button id="volta">Voltar ao mapa inteiro</button></div><div id="aviso" role="status"></div>
+<section id="convite" hidden><h2>Abra o seu mapa</h2><p>Escolha o arquivo do modelo (GLB ou ZIP) ou uma imagem do mapa. Ele fica só neste navegador e volta sozinho da próxima vez.</p>
+<div><label class="file">Escolher arquivo<input id="arquivo2" type="file" accept=".glb,.zip,image/png,image/jpeg,image/webp"></label><button id="treinar">Só testar na ilha de exemplo</button></div></section></main>
+<nav aria-label="Ferramentas">
+  <div id="ferramentas"></div>
+  <div id="cores"></div>
+  <div>
+    <button id="desfazer">Desfazer</button><button id="refazer">Refazer</button><button id="limpar" title="Os nomes dos locais ficam">Apagar jogada</button>
+  </div>
+  <div><button id="topo">Ver de cima</button><button id="tres">Ver em 3D</button><button id="virar" title="Vê o mapa pelo lado oposto">Virar mapa</button><button id="nomes">Ocultar nomes</button></div>
+</nav>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {Line2} from 'three/addons/lines/Line2.js';
+import {LineGeometry} from 'three/addons/lines/LineGeometry.js';
+import {LineMaterial} from 'three/addons/lines/LineMaterial.js';
+
+const $ = id => document.getElementById(id);
+const canvas = $('tela');
+const SIZE = 200; // todo mapa é ajustado para caber neste tamanho
+const say = t => { $('aviso').textContent = t; };
+
+// ---------- cena ----------
+const renderer = new THREE.WebGLRenderer({canvas, antialias: true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#12505c');
+const sky = new THREE.HemisphereLight('#ffffff', '#ffffff', 1);
+scene.add(sky);
+const sun = new THREE.DirectionalLight('#fff0d0', 2.2);
+sun.position.set(-110, 150, 70);
+// A sombra é calculada uma vez por mapa, não a cada quadro.
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.autoUpdate = false;
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, {left: -145, right: 145, top: 145, bottom: -145, near: 20, far: 420});
+sun.shadow.normalBias = .35;
+// A ilha usa luz de fim de tarde; um modelo aberto usa luz neutra, para as texturas saírem com a cor do arquivo.
+function mood(model) {
+  sky.color.set(model ? '#ffffff' : '#eaf6ff');
+  sky.groundColor.set(model ? '#b9b9b9' : '#4a5a40');
+  sky.intensity = model ? 2.8 : 1.9;
+  sun.color.set(model ? '#ffffff' : '#fff0d0');
+  sun.intensity = model ? 2.2 : 2.2;
+  scene.background.set(model ? '#cfd5d8' : '#12505c');
+}
+scene.add(sun);
+const camera = new THREE.PerspectiveCamera(45, 1, .3, 2000);
+const controls = new OrbitControls(camera, canvas);
+controls.maxPolarAngle = 1.5;
+controls.minDistance = 15;
+controls.maxDistance = 500;
+
+// Só desenha quando algo muda: parado, o mapa não gasta placa de vídeo.
+let queued = false;
+const draw = () => {
+  if (queued) return;
+  queued = true;
+  requestAnimationFrame(() => { queued = false; sizeTips(); renderer.render(scene, camera); net.frame(); });
+};
+controls.addEventListener('change', draw);
+// As pontas das setas têm o mesmo tamanho na tela e ficam sempre de lado para quem olha.
+const tips = new Set();
+const UP = new THREE.Vector3(0, 1, 0), look = new THREE.Vector3(), aim = new THREE.Vector3();
+function sizeTips() {
+  for (const c of tips) {
+    look.subVectors(c.position, camera.position);
+    c.scale.setScalar(look.length() / 190);
+    aim.copy(c.userData.dir).projectOnPlane(look);
+    c.quaternion.setFromUnitVectors(UP, aim.lengthSq() > 1e-4 ? aim.normalize() : c.userData.dir);
+  }
+}
+const lineMats = new Set();
+const sizer = new ResizeObserver(() => {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h) return;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  for (const m of lineMats) m.resolution.set(w, h);
+  draw();
+});
+sizer.observe(canvas);
+
+let side = 1; // -1 olha o mapa pelo lado oposto
+let place = null, before = null, flight = 0; // place: local aberto; before: câmera do mapa inteiro
+function moveCamera(pos, target, time = 700) {
+  const p0 = camera.position.clone(), t0 = controls.target.clone(), id = ++flight, start = performance.now();
+  const ms = matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : time;
+  controls.enabled = false;
+  const tick = () => {
+    if (id !== flight) return;
+    const t = Math.min(1, (performance.now() - start) / ms), k = t * t * (3 - 2 * t);
+    camera.position.lerpVectors(p0, pos, k);
+    controls.target.lerpVectors(t0, target, k);
+    camera.lookAt(controls.target);
+    draw();
+    if (t < 1) return requestAnimationFrame(tick);
+    controls.enabled = true;
+    controls.update();
+  };
+  tick();
+}
+function view(top) {
+  if (place) return moveCamera(top ? place.at.clone().add(new THREE.Vector3(0, 55, .1 * side)) : closeUp(place.at), place.at);
+  const fit = Math.max(1, 1.15 / camera.aspect);
+  flight++;
+  controls.enabled = true;
+  controls.target.set(0, 0, 0);
+  if (top) camera.position.set(0, 225 * fit, .1 * side);
+  else if (mapKey === 'exemplo') camera.position.set(0, 115 * fit, 135 * fit * side);
+  else camera.position.set(0, 180 * fit, 122 * fit * side); // mais do alto, para caber o mapa todo
+  controls.update();
+  draw();
+}
+
+// ---------- texto na cena ----------
+function sprite(paint, w, h, px) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  paint(c.getContext('2d'));
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({map, depthTest: false, sizeAttenuation: false}));
+  s.scale.set(px * w / h, px, 1);
+  return s;
+}
+const label = text => sprite(g => {
+  g.font = '600 40px "Segoe UI",system-ui,sans-serif';
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.lineWidth = 8; g.strokeStyle = '#0b2a30'; g.strokeText(text, 200, 32);
+  g.fillStyle = '#fff'; g.fillText(text, 200, 32);
+}, 400, 64, .036);
+
+// ---------- ilha de exemplo (relevo original, gerado aqui) ----------
+const bump = (x, z, cx, cz, r, h) => h * Math.exp(-((x - cx) ** 2 + (z - cz) ** 2) / (r * r));
+function height(x, z) {
+  const a = Math.atan2(z, x);
+  const coast = 74 + 9 * Math.sin(a * 3 + 1) + 5 * Math.sin(a * 7) + 3 * Math.sin(a * 13 + 2);
+  let y = 9 * Math.tanh((coast - Math.hypot(x, z)) / 14);
+  y += bump(x, z, -28, -30, 20, 24) + bump(x, z, 36, 14, 15, 15);
+  y -= bump(x, z, 6, 62, 24, 19);
+  return y + 1.1 * Math.sin(x * .19) * Math.cos(z * .16) + .5 * Math.sin(x * .5 + z * .4);
+}
+const VILAS = [['Vila da Serra', -48, 8], ['Pedreira', 8, -48], ['Farol', 62, -16], ['Celeiros', 4, 4], ['Mangue', -36, 46]];
+function sampleIsland() {
+  const g = new THREE.Group();
+  let geo = new THREE.PlaneGeometry(SIZE, SIZE, 110, 110).rotateX(-Math.PI / 2);
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) p.setY(i, height(p.getX(i), p.getZ(i)));
+  geo = geo.toNonIndexed();
+  geo.computeVertexNormals();
+  const q = geo.attributes.position, col = new Float32Array(q.count * 3), c = new THREE.Color();
+  for (let i = 0; i < q.count; i += 3) {
+    const y = (q.getY(i) + q.getY(i + 1) + q.getY(i + 2)) / 3;
+    c.set(y < 1.6 ? '#e6d29a' : y < 10 ? '#7fa04c' : y < 19 ? '#58803f' : '#a39a88');
+    c.offsetHSL(0, 0, ((i * 7919) % 13 - 6) * .003);
+    for (let k = 0; k < 3; k++) c.toArray(col, (i + k) * 3);
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({vertexColors: true})));
+  const sea = new THREE.Mesh(new THREE.CircleGeometry(700, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({color: '#1c7f8c'}));
+  g.add(sea);
+  const n = 14, m = new THREE.Matrix4();
+  const walls = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({color: '#e9dfcb'}), n * VILAS.length);
+  VILAS.forEach(([name, vx, vz], v) => {
+    for (let i = 0; i < n; i++) {
+      const a = i * 2.4 + v, r = 2 + 2.6 * Math.sqrt(i), x = vx + r * Math.cos(a), z = vz + r * Math.sin(a), h = 2 + (i * 5 + v) % 4;
+      m.makeScale(2.2 + i % 2, h, 2.2 + (i + v) % 3 * .6).setPosition(x, height(x, z) + h / 2 - .5, z);
+      walls.setMatrixAt(v * n + i, m);
+      walls.setColorAt(v * n + i, c.set(['#e9dfcb', '#c8623f', '#d8b36a'][(i + v) % 3]));
+    }
+    const s = label(name);
+    s.position.set(vx, height(vx, vz) + 10, vz);
+    s.userData = {name, at: [vx, height(vx, vz), vz]};
+    g.add(s);
+  });
+  g.add(walls);
+  return g;
+}
+
+// ---------- riscos ----------
+// Cada item: {t:'risco'|'seta'|'pino'|'nome', cor, p:[x,y,z,...], txt}. No nome, p vai do texto ao local.
+// Os itens nunca são alterados,
+// então desfazer e refazer só trocam a lista inteira.
+let namesOn = true;
+// Ganchos da versão ao vivo; na versão de uma pessoa só, ficam vazios.
+const net = {on: false, ops() {}, trace() {}, traceEnd() {}, frame() {}, async map() {}};
+const newId = () => Math.random().toString(36).slice(2, 12).padEnd(10, '0');
+let items = [], undo = [], redo = [], mapKey = 'exemplo';
+const shown = new Map(), layer = new THREE.Group();
+scene.add(layer);
+
+function lineObject(points, color, width = 5) {
+  const g = new THREE.Group();
+  const geo = new LineGeometry().setPositions(points);
+  // Forte onde está à vista, fraco onde o morro esconde.
+  for (const [depthTest, opacity] of [[false, .35], [true, 1]]) {
+    const mat = new LineMaterial({color, linewidth: width, transparent: true, opacity, depthTest, depthWrite: false});
+    mat.resolution.set(canvas.clientWidth || 1, canvas.clientHeight || 1);
+    lineMats.add(mat);
+    g.add(new Line2(geo, mat));
+  }
+  return g;
+}
+const plate = text => {
+  const font = '600 40px "Segoe UI",system-ui,sans-serif', m = document.createElement('canvas').getContext('2d');
+  m.font = font;
+  const w = Math.ceil(m.measureText(text).width) + 36;
+  return sprite(g => {
+    g.fillStyle = '#0b2a30'; g.beginPath(); g.roundRect(0, 0, w, 60, 14); g.fill();
+    g.font = font; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = '#fff'; g.fillText(text, w / 2, 32);
+  }, w, 60, .034);
+};
+function tip(p, cor, k = 1) {
+  const n = p.length, end = new THREE.Vector3().fromArray(p, n - 3), from = new THREE.Vector3();
+  for (let i = n - 6; i >= 0; i -= 3) { from.fromArray(p, i); if (from.distanceTo(end) > 5) break; }
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(2.2 * k, 6 * k, 14).translate(0, -3 * k, 0), new THREE.MeshBasicMaterial({color: cor, depthTest: false, transparent: true}));
+  const dir = end.clone().sub(from).normalize();
+  cone.position.copy(end);
+  tips.add(cone);
+  cone.userData.dir = dir;
+  return cone;
+}
+function build(it) {
+  if (it.t === 'nome') {
+    const g = lineObject(it.p, '#ffffff', 3), s = plate(it.txt);
+    g.children[0].material.opacity = 1; // a seta do nome aparece mesmo atrás de um morro
+    s.position.fromArray(it.p);
+    s.renderOrder = 4;
+    g.add(tip(it.p, '#ffffff', .6), s);
+    g.visible = namesOn;
+    return g;
+  }
+  if (it.t === 'pino') {
+    const s = sprite(g => {
+      g.fillStyle = it.cor; g.strokeStyle = '#0b2a30'; g.lineWidth = 6;
+      g.beginPath(); g.arc(48, 44, 38, Math.PI * .8, Math.PI * .2); g.lineTo(48, 122); g.closePath(); g.fill(); g.stroke();
+      g.fillStyle = '#0b2a30'; g.font = '700 46px "Segoe UI",system-ui,sans-serif';
+      g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(it.txt, 48, 47);
+    }, 96, 128, .075);
+    s.center.set(.5, .04);
+    s.position.fromArray(it.p);
+    s.renderOrder = 5;
+    return s;
+  }
+  const g = lineObject(it.p, it.cor);
+  if (it.t === 'seta') g.add(tip(it.p, it.cor));
+  return g;
+}
+function dispose(o) {
+  o.traverse(x => {
+    tips.delete(x);
+    x.geometry?.dispose();
+    for (const m of [x.material].flat()) if (m) { m.map?.dispose(); m.dispose(); lineMats.delete(m); }
+  });
+}
+function sync() {
+  const keep = new Set(items);
+  for (const [it, o] of shown) if (!keep.has(it)) { layer.remove(o); dispose(o); shown.delete(it); }
+  for (const it of items) if (!shown.has(it)) { const o = build(it); shown.set(it, o); layer.add(o); }
+  $('desfazer').disabled = !undo.length;
+  $('refazer').disabled = !redo.length;
+  $('limpar').disabled = items.every(i => i.t === 'nome');
+  if (!net.on) try { localStorage.setItem('tatico:' + mapKey, JSON.stringify(items)); } catch {}
+  draw();
+}
+function showNames(on) {
+  namesOn = on;
+  $('nomes').textContent = on ? 'Ocultar nomes' : 'Mostrar nomes';
+  for (const [it, o] of shown) if (it.t === 'nome') o.visible = on;
+  world?.traverse(o => { if (o.isSprite) o.visible = on; });
+  draw();
+}
+// O histórico guarda só o que cada passo pôs e tirou: desfazer não mexe no que outra pessoa riscou.
+function change(next) {
+  const had = new Set(items), has = new Set(next), d = {add: next.filter(i => !had.has(i)), del: items.filter(i => !has.has(i))};
+  for (const i of d.add) i.id ??= newId();
+  items = next;
+  sync();
+  if (d.add.length || d.del.length) net.ops(d.add, d.del.map(i => i.id));
+  return d;
+}
+function commit(next) { redo = []; undo.push(change(next)); sync(); }
+function step(from, to) {
+  if (!from.length) return;
+  const d = from.pop(), out = new Set(d.add.map(i => i.id)), here = new Set(items.map(i => i.id));
+  const c = change([...items.filter(i => !out.has(i.id)), ...d.del.filter(i => !here.has(i.id))]);
+  to.push(c);
+  sync();
+}
+function remote(add, del) {
+  const out = new Set([...del, ...add.map(i => i.id)]);
+  items = [...items.filter(i => !out.has(i.id)), ...add];
+  sync();
+}
+
+// ---------- trocar de mapa ----------
+let world = null, homeKey = 'exemplo';
+function setWorld(o, key, name) {
+  leave();
+  if (world) { scene.remove(world); dispose(world); }
+  world = o;
+  scene.add(o);
+  mood(key !== 'exemplo');
+  o.traverse(x => { if (x.isMesh) { x.receiveShadow = true; x.castShadow = ![x.material].flat().some(m => m.transparent || m.isMeshBasicMaterial); } });
+  renderer.shadowMap.needsUpdate = true;
+  o.updateMatrixWorld(true);
+  mapKey = key; undo = []; redo = []; items = [];
+  if (!net.on) try { items = JSON.parse(localStorage.getItem('tatico:' + key)) || []; } catch {}
+  for (const i of items) i.id ??= newId();
+  $('convite').hidden = true;
+  side = 1;
+  try { side = localStorage.getItem('lado:' + key) === '-1' ? -1 : 1; } catch {}
+  $('mapa').textContent = name;
+  $('exemplo').hidden = key === homeKey;
+  view(false);
+  sync();
+  showNames(namesOn);
+}
+function loadSample() { setWorld(sampleIsland(), 'exemplo', 'Ilha de exemplo, inventada para o teste'); }
+
+function fit(o) {
+  const box = new THREE.Box3().setFromObject(o), size = box.getSize(new THREE.Vector3()), mid = box.getCenter(new THREE.Vector3());
+  const k = SIZE / Math.max(size.x, size.z, 1e-6), g = new THREE.Group();
+  o.position.sub(mid);
+  g.add(o);
+  g.scale.setScalar(k);
+  return g;
+}
+// ---------- arquivos de modelo ----------
+const join = parts => new Blob(parts).arrayBuffer();
+async function unzip(buf) {
+  const d = new DataView(buf), out = new Map(), names = new TextDecoder();
+  let e = buf.byteLength - 22;
+  while (e >= 0 && d.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error('zip inválido');
+  let p = d.getUint32(e + 16, true);
+  for (let n = d.getUint16(e + 10, true); n > 0; n--) {
+    const how = d.getUint16(p + 10, true), size = d.getUint32(p + 20, true), len = d.getUint16(p + 28, true), at = d.getUint32(p + 42, true);
+    const name = names.decode(new Uint8Array(buf, p + 46, len));
+    const start = at + 30 + d.getUint16(at + 26, true) + d.getUint16(at + 28, true), raw = new Uint8Array(buf, start, size);
+    if (!name.endsWith('/')) out.set(name, how ? () => new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer() : async () => raw.slice().buffer);
+    p += 46 + len + d.getUint16(p + 30, true) + d.getUint16(p + 32, true);
+  }
+  return out;
+}
+// Junta o .gltf, o .bin e as texturas do ZIP em um GLB na memória, sem depender de rede.
+async function zipToGlb(buf) {
+  const files = await unzip(buf), names = [...files.keys()];
+  const glb = names.find(n => /\.glb$/i.test(n));
+  if (glb) return files.get(glb)();
+  const main = names.find(n => /\.gltf$/i.test(n));
+  if (!main) throw new Error('o ZIP não tem .gltf nem .glb');
+  const dir = main.slice(0, main.lastIndexOf('/') + 1), g = JSON.parse(new TextDecoder().decode(await files.get(main)()));
+  const read = uri => { const get = files.get(dir + decodeURIComponent(uri)) ?? files.get(dir + uri); if (!get) throw new Error('falta ' + uri); return get(); };
+  const parts = [], base = [];
+  let size = 0;
+  const add = b => { const at = size, pad = -b.byteLength & 3; parts.push(b, new Uint8Array(pad)); size += b.byteLength + pad; return at; };
+  for (const b of g.buffers ?? []) base.push(add(await read(b.uri)));
+  g.bufferViews ??= [];
+  for (const v of g.bufferViews) { v.byteOffset = (v.byteOffset ?? 0) + base[v.buffer]; v.buffer = 0; }
+  for (const im of g.images ?? []) {
+    if (!im.uri || im.uri.startsWith('data:')) continue;
+    const b = await read(im.uri);
+    im.mimeType = /\.jpe?g$/i.test(im.uri) ? 'image/jpeg' : /\.webp$/i.test(im.uri) ? 'image/webp' : 'image/png';
+    im.bufferView = g.bufferViews.push({buffer: 0, byteOffset: add(b), byteLength: b.byteLength}) - 1;
+    delete im.uri;
+  }
+  g.buffers = [{byteLength: size}];
+  const json = new TextEncoder().encode(JSON.stringify(g)), pad = -json.length & 3;
+  const u32 = (...n) => new Uint32Array(n);
+  return join([u32(0x46546c67, 2, 28 + json.length + pad + size, json.length + pad, 0x4e4f534a), json, ' '.repeat(pad), u32(size, 0x004e4942), ...parts]);
+}
+// Troca materiais metálicos, que sem reflexo ficam pretos, por foscos com as mesmas texturas. Também é mais leve.
+async function plainMaterials(gltf) {
+  const done = new Map(), aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy()), jobs = [];
+  const swap = async m => {
+    const def = gltf.parser.json.materials?.[gltf.parser.associations.get(m)?.materials];
+    const old = def?.extensions?.KHR_materials_pbrSpecularGlossiness; // formato antigo, que o carregador não lê
+    let map = m.map, color = m.color;
+    if (old && !map) {
+      if (old.diffuseTexture) { map = await gltf.parser.getDependency('texture', old.diffuseTexture.index); map.colorSpace = THREE.SRGBColorSpace; }
+      if (old.diffuseFactor) color = new THREE.Color().setRGB(...old.diffuseFactor.slice(0, 3), THREE.LinearSRGBColorSpace);
+    }
+    for (const t of [map, m.normalMap, m.emissiveMap]) if (t) t.anisotropy = aniso;
+    if (m.isMeshBasicMaterial) return m;
+    const n = new THREE.MeshLambertMaterial({map, color, side: m.side, transparent: m.transparent, opacity: m.opacity, alphaTest: m.alphaTest, depthWrite: m.depthWrite,
+      vertexColors: m.vertexColors, flatShading: m.flatShading, normalMap: m.normalMap, aoMap: m.aoMap, emissive: m.emissive, emissiveMap: m.emissiveMap, emissiveIntensity: m.emissiveIntensity});
+    if (m.normalScale) n.normalScale.copy(m.normalScale);
+    return n;
+  };
+  gltf.scene.traverse(x => {
+    if (!x.isMesh) return;
+    if (!x.geometry.attributes.normal) { // sem isso a sombra não aparece
+      if (x.geometry.index) x.geometry = x.geometry.toNonIndexed();
+      x.geometry.computeVertexNormals();
+    }
+    if (!done.has(x.material)) done.set(x.material, swap(x.material));
+    jobs.push(done.get(x.material).then(n => { x.material = n; }));
+  });
+  await Promise.all(jobs);
+}
+// A cópia para uso no próprio computador pode trazer o modelo da pessoa em <script id="embutido">.
+const inside = $('embutido');
+let homeFile = null;
+if (inside) {
+  homeFile = new File([Uint8Array.from(atob(inside.textContent.trim()), c => c.charCodeAt(0))], inside.dataset.nome);
+  homeKey = 'glb:' + homeFile.name + homeFile.size;
+  inside.remove();
+}
+async function home() {
+  if (homeFile && await openFile(homeFile, true)) return;
+  homeKey = 'exemplo';
+  loadSample();
+  say('');
+  $('convite').hidden = false;
+}
+const bare = t => String(t).replace(/\s*\(https?:[^)]*\)/g, '');
+// O último mapa aberto fica guardado neste navegador e volta sozinho na próxima vez.
+function store(mode, run) {
+  return new Promise((ok, no) => {
+    const o = indexedDB.open('mapa-tatico', 1);
+    o.onupgradeneeded = () => o.result.createObjectStore('mapa');
+    o.onerror = () => no(o.error);
+    o.onsuccess = () => {
+      const t = o.result.transaction('mapa', mode), q = run(t.objectStore('mapa'));
+      t.oncomplete = () => { o.result.close(); ok(q.result); };
+      t.onabort = () => { o.result.close(); no(t.error); };
+    };
+  });
+}
+const remember = f => store('readwrite', s => f ? s.put(f, 'ultimo') : s.delete('ultimo')).catch(() => {});
+async function openFile(f, again) {
+  say('Abrindo ' + f.name + '…');
+  try {
+    if (/\.(glb|zip)$/i.test(f.name)) {
+      const raw = await f.arrayBuffer(), data = /\.zip$/i.test(f.name) ? await zipToGlb(raw) : raw;
+      // Sem createImageBitmap o carregador lê as texturas por <img>, que a página permite.
+      const saved = window.createImageBitmap;
+      window.createImageBitmap = undefined;
+      let gltf;
+      try { gltf = await new GLTFLoader().parseAsync(data, ''); await plainMaterials(gltf); } finally { window.createImageBitmap = saved; }
+      const x = gltf.asset.extras || {};
+      const credit = x.author ? ` · modelo de ${bare(x.author)}${x.license ? ', ' + bare(x.license) : ''}` : '';
+      setWorld(fit(gltf.scene), 'glb:' + f.name + f.size, f.name + credit);
+    } else if (f.type.startsWith('image/')) {
+      const url = URL.createObjectURL(f);
+      let tex;
+      try { tex = await new THREE.TextureLoader().loadAsync(url); } finally { URL.revokeObjectURL(url); }
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(tex.image.width, tex.image.height).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({map: tex}));
+      setWorld(fit(plane), 'img:' + f.name + f.size, f.name);
+      view(true);
+    } else throw new Error('formato');
+    if (!again) { remember(f); await net.map(f); }
+    hint();
+    return true;
+  } catch (e) {
+    console.error(e);
+    say('Não consegui abrir esse arquivo. Use um .glb, o .zip com glTF ou uma imagem PNG, JPG ou WebP.');
+  }
+}
+for (const id of ['arquivo', 'arquivo2']) $(id).addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) openFile(f); });
+$('treinar').addEventListener('click', () => { $('convite').hidden = true; hint(); });
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) openFile(f); });
+$('exemplo').addEventListener('click', () => { remember(null); home(); });
+
+// ---------- abrir um local ----------
+const surface = () => ray.intersectObject(world, true).find(x => !x.object.isSprite);
+// Procura uma altura de câmera em que nenhum morro tape o local.
+function closeUp(at) {
+  ray.camera = camera; // os rótulos exigem uma câmera, mesmo sendo ignorados
+  const from = at.clone().setY(at.y + 2), dist = mapKey === 'exemplo' ? 42 : 28, dir = new THREE.Vector3();
+  for (const deg of [32, 45, 60, 80]) {
+    const a = deg * Math.PI / 180;
+    dir.set(0, Math.sin(a), Math.cos(a) * side);
+    ray.set(from, dir);
+    const h = surface();
+    if (deg === 80 || !h || h.distance > dist + 4) break;
+  }
+  return from.addScaledVector(dir, dist);
+}
+function enter(name, at) {
+  if (!place) before = [camera.position.clone(), controls.target.clone()];
+  place = {name, at: new THREE.Vector3(...at)};
+  $('local-nome').textContent = name;
+  $('local').hidden = false;
+  document.querySelector('header').hidden = true;
+  document.body.classList.add('perto');
+  controls.minDistance = 6;
+  // Se o navegador recusar a tela inteira, o local ainda ocupa a página toda.
+  if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+  moveCamera(closeUp(place.at), place.at);
+}
+function leave() {
+  if (!place) return;
+  place = null;
+  $('local').hidden = true;
+  document.querySelector('header').hidden = false;
+  document.body.classList.remove('perto');
+  controls.minDistance = 15;
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  if (before) moveCamera(...before); else view(false);
+}
+function placeAt(e) {
+  if (!namesOn || !world) return null;
+  const it = nameAt(e);
+  if (it) return {name: it.txt, at: it.p.slice(-3)};
+  const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  let found = null;
+  world.traverse(o => {
+    if (!o.userData.at) return;
+    const [a, b] = toScreen(o.position.toArray());
+    if (Math.abs(x - a) < o.userData.name.length * 5 + 10 && Math.abs(y - b) < 16) found = o.userData;
+  });
+  return found;
+}
+$('volta').addEventListener('click', leave);
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) leave(); });
+addEventListener('keydown', e => { if (e.key === 'Escape') leave(); });
+canvas.addEventListener('dblclick', e => {
+  if (tool !== 'girar' || placeAt(e)) return;
+  const h = hit(e);
+  if (h) enter('Local sem nome', h.toArray());
+});
+
+// ---------- ferramentas ----------
+const TOOLS = [
+  ['girar', 'Girar', 'Clique em um nome para abrir o local. Clique duplo abre qualquer ponto. Arraste para girar.'],
+  ['risco', 'Riscar', 'Arraste para riscar. Botão direito gira o mapa e a roda aproxima.'],
+  ['seta', 'Seta', 'Arraste pelo caminho da rota. A ponta fica onde você soltar.'],
+  ['pino', 'Jogador', 'Clique para pôr os jogadores 1 a 4, na cor escolhida.'],
+  ['inimigo', 'Inimigo', 'Clique onde o inimigo está.'],
+  ['nome', 'Nome do local', 'Clique no local e escreva o nome, ou arraste de onde o nome fica até o local. Clique em um nome para mudar.'],
+  ['laser', 'Apontar', 'Arraste para mostrar. O traço some sozinho.'],
+  ['borracha', 'Borracha', 'Passe por cima de um risco ou marcador para apagar.']];
+const COLORS = [['Amarelo', '#ffd23f'], ['Vermelho', '#ff4b3e'], ['Azul', '#4db8ff'], ['Branco', '#ffffff']];
+let tool = 'risco', color = COLORS[0][1];
+$('ferramentas').innerHTML = TOOLS.map(([id, n]) => `<button id="f-${id}">${n}</button>`).join('');
+$('cores').innerHTML = COLORS.map(([n, c], i) => `<button class="cor" id="cor-${i}" aria-label="${n}" title="${n}" style="--c:${c}"><i></i></button>`).join('');
+const hint = () => say(TOOLS.find(t => t[0] === tool)[2]);
+function pick(id) {
+  tool = id;
+  if (id === 'nome' && !namesOn) showNames(true);
+  for (const [t] of TOOLS) $('f-' + t).setAttribute('aria-pressed', t === id);
+  COLORS.forEach(([, c], i) => $('cor-' + i).setAttribute('aria-pressed', c === color));
+  const spin = id === 'girar';
+  controls.mouseButtons = {LEFT: spin ? THREE.MOUSE.ROTATE : null, MIDDLE: THREE.MOUSE.PAN, RIGHT: spin ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE};
+  controls.touches = {ONE: spin ? THREE.TOUCH.ROTATE : null, TWO: THREE.TOUCH.DOLLY_ROTATE};
+  canvas.style.cursor = spin ? 'grab' : 'crosshair';
+  hint();
+}
+TOOLS.forEach(([t]) => $('f-' + t).addEventListener('click', () => pick(t)));
+COLORS.forEach(([, c], i) => $('cor-' + i).addEventListener('click', () => { color = c; pick(tool); }));
+$('desfazer').addEventListener('click', () => step(undo, redo));
+$('refazer').addEventListener('click', () => step(redo, undo));
+$('limpar').addEventListener('click', () => commit(items.filter(i => i.t === 'nome')));
+$('virar').addEventListener('click', () => {
+  const top = camera.position.y - controls.target.y > 4 * Math.abs(camera.position.z - controls.target.z);
+  side = -side;
+  try { localStorage.setItem('lado:' + mapKey, side); } catch {}
+  if (place) before = null; // a câmera guardada olhava pelo outro lado
+  view(top);
+});
+$('nomes').addEventListener('click', () => showNames(!namesOn));
+$('topo').addEventListener('click', () => view(true));
+$('tres').addEventListener('click', () => view(false));
+addEventListener('keydown', e => {
+  if (!(e.ctrlKey || e.metaKey)) return;
+  const k = e.key.toLowerCase();
+  if (k === 'z' && !e.shiftKey) { e.preventDefault(); step(undo, redo); }
+  else if (k === 'y' || k === 'z') { e.preventDefault(); step(redo, undo); }
+});
+
+// ---------- riscar sobre a superfície ----------
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), v = new THREE.Vector3();
+function hit(e) { // e: qualquer objeto com clientX e clientY
+  const r = canvas.getBoundingClientRect();
+  ndc.set((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2);
+  ray.setFromCamera(ndc, camera);
+  const h = ray.intersectObject(world, true).find(x => !x.object.isSprite);
+  return h ? h.point : null;
+}
+function near(it, e) {
+  const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  let px = null, py = null;
+  for (let i = 0; i < it.p.length; i += 3) {
+    v.fromArray(it.p, i).project(camera);
+    if (v.z > 1) { px = null; continue; }
+    const sx = (v.x + 1) / 2 * r.width, sy = (1 - v.y) / 2 * r.height - (it.t === 'pino' ? 22 : 0);
+    const ax = px ?? sx, ay = py ?? sy, dx = sx - ax, dy = sy - ay;
+    const k = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+    if (Math.hypot(x - ax - k * dx, y - ay - k * dy) < (it.t === 'pino' ? 24 : 12)) return true;
+    px = sx; py = sy;
+  }
+  return false;
+}
+// ---------- nomes dos locais ----------
+let editing = null; // {p, old}: old é o nome que está sendo mudado
+const toScreen = (p, i = 0) => {
+  v.fromArray(p, i).project(camera);
+  return [(v.x + 1) / 2 * canvas.clientWidth, (1 - v.y) / 2 * canvas.clientHeight];
+};
+function nameAt(e) {
+  const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  return items.findLast(it => {
+    if (it.t !== 'nome') return false;
+    const [a, b] = toScreen(it.p);
+    return Math.abs(x - a) < it.txt.length * 5 + 14 && Math.abs(y - b) < 18;
+  });
+}
+function askName(p, old) {
+  const f = $('nome'), [x, y] = toScreen(p);
+  editing = {p, old};
+  f.value = old?.txt ?? '';
+  f.style.left = Math.max(103, Math.min(canvas.clientWidth - 103, x)) + 'px';
+  f.style.top = Math.max(24, Math.min(canvas.clientHeight - 24, y)) + 'px';
+  f.hidden = false;
+  f.focus();
+  f.select();
+  say(old ? 'Enter confirma. Deixe vazio para apagar o nome.' : 'Escreva o nome e aperte Enter. Esc cancela.');
+}
+function closeName(save) {
+  if (!editing) return;
+  const {p, old} = editing, txt = $('nome').value.trim();
+  editing = null;
+  $('nome').hidden = true;
+  hint();
+  if (!save || txt === (old?.txt ?? '')) return;
+  const rest = items.filter(i => i !== old);
+  commit(txt ? [...rest, {t: 'nome', txt, p}] : rest);
+}
+$('nome').addEventListener('blur', () => closeName(true));
+$('nome').addEventListener('keydown', e => {
+  e.stopPropagation(); // Ctrl+Z aqui desfaz só o texto
+  if (e.key === 'Enter') closeName(true);
+  else if (e.key === 'Escape') closeName(false);
+});
+function finishName(s, e) {
+  const to = s.p.slice(-3);
+  if (!to.length) return;
+  let from = s.p.slice(0, 3);
+  const [ax, ay] = toScreen(from), [bx, by] = toScreen(to);
+  if (Math.hypot(ax - bx, ay - by) < 30) { // só um clique: o texto fica um pouco acima do local
+    const h = hit({clientX: e.clientX, clientY: e.clientY - 55}) ?? hit({clientX: e.clientX, clientY: e.clientY + 55});
+    from = h ? [+h.x.toFixed(2), +(h.y + .5).toFixed(2), +h.z.toFixed(2)] : [to[0], to[1] + 14, to[2]];
+  }
+  askName([...from, ...to]);
+}
+
+let stroke = null, press = null, fingers = new Set();
+function preview() {
+  if (stroke.o) { layer.remove(stroke.o); dispose(stroke.o); stroke.o = null; }
+  if (stroke.p.length) net.trace(stroke);
+  if (stroke.p.length >= 6) { stroke.o = lineObject(stroke.p, stroke.cor, stroke.laser ? 8 : 5); layer.add(stroke.o); }
+  draw();
+}
+function addPoint(e) {
+  const h = hit(e);
+  if (!h) return;
+  const n = stroke.p.length, lift = place ? .15 : .5;
+  if (n && h.distanceTo(v.fromArray(stroke.p, n - 3).setY(v.y - lift)) < (place ? .25 : .7)) return;
+  stroke.p.push(+h.x.toFixed(2), +(h.y + lift).toFixed(2), +h.z.toFixed(2));
+}
+// Num movimento rápido o mouse pula pontos: preenche o caminho para o risco acompanhar o relevo.
+function addPath(e) {
+  const a = stroke.last, n = a ? Math.min(24, Math.ceil(Math.hypot(e.clientX - a.clientX, e.clientY - a.clientY) / 6)) : 1;
+  for (let i = 1; i < n; i++) addPoint({clientX: a.clientX + (e.clientX - a.clientX) * i / n, clientY: a.clientY + (e.clientY - a.clientY) * i / n});
+  addPoint(e);
+  stroke.last = {clientX: e.clientX, clientY: e.clientY};
+}
+function erase(e) {
+  const left = items.filter(it => it.t === 'nome' || !near(it, e));
+  if (left.length === items.length) return;
+  if (stroke.erased) undo.at(-1).del.push(...change(left).del); else { stroke.erased = true; commit(left); }
+}
+canvas.addEventListener('pointerdown', e => {
+  fingers.add(e.pointerId);
+  press = e.button === 0 && fingers.size === 1 && !editing ? {x: e.clientX, y: e.clientY, tool} : null;
+  if (fingers.size > 1) { if (stroke) { stroke.p = []; preview(); stroke = null; } return; }
+  if (tool === 'girar' || e.button !== 0 || !world) return;
+  if (editing) { e.preventDefault(); closeName(true); return; }
+  if (tool === 'nome') {
+    const old = nameAt(e);
+    if (old) { e.preventDefault(); fingers.delete(e.pointerId); askName(old.p, old); return; }
+  }
+  if (tool === 'pino' || tool === 'inimigo') {
+    const h = hit(e);
+    if (!h) return;
+    const foe = tool === 'inimigo';
+    const used = new Set(items.filter(i => i.t === 'pino' && i.cor === color && i.txt !== 'X').map(i => i.txt));
+    const txt = foe ? 'X' : ['1', '2', '3', '4'].find(n => !used.has(n));
+    if (!txt) return say('Os quatro jogadores desta cor já estão no mapa. Apague um ou troque a cor.');
+    commit([...items, {t: 'pino', cor: foe ? '#ff4b3e' : color, txt, p: h.toArray().map(n => +n.toFixed(2))}]);
+    return;
+  }
+  canvas.setPointerCapture(e.pointerId);
+  stroke = {id: e.pointerId, tool, p: [], cor: tool === 'laser' ? '#ff2bd6' : tool === 'nome' ? '#ffffff' : color, laser: tool === 'laser'};
+  if (tool === 'borracha') erase(e); else addPath(e);
+});
+canvas.addEventListener('pointermove', e => {
+  if (!e.buttons) canvas.style.cursor = OPENS.includes(tool) && placeAt(e) ? 'pointer' : tool === 'girar' ? 'grab' : 'crosshair';
+  if (!stroke || e.pointerId !== stroke.id) return;
+  const all = e.getCoalescedEvents?.() ?? [];
+  if (stroke.tool === 'borracha') return erase(e);
+  for (const c of all.length ? all : [e]) addPath(c);
+  preview();
+});
+const OPENS = ['girar', 'risco', 'seta', 'laser']; // nestas ferramentas, um clique parado em um nome abre o local
+function end(e) {
+  const click = e.type === 'pointerup' && press && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 5 && OPENS.includes(press.tool);
+  press = null;
+  fingers.delete(e.pointerId);
+  const go = click && placeAt(e);
+  if (go) {
+    if (stroke) { stroke.p = []; preview(); stroke = null; }
+    return enter(go.name, go.at);
+  }
+  if (!stroke || e.pointerId !== stroke.id) return;
+  const s = stroke;
+  net.traceEnd(s);
+  if (s.laser) { const o = s.o; if (o) setTimeout(() => { layer.remove(o); dispose(o); draw(); }, 1200); }
+  else if (s.tool !== 'borracha') {
+    const p = s.p;
+    s.p = []; preview();
+    if (s.tool === 'nome') finishName({p}, e);
+    else if (p.length >= 6) commit([...items, {t: s.tool, cor: s.cor, p}]);
+  }
+  stroke = null;
+}
+canvas.addEventListener('pointerup', end);
+canvas.addEventListener('pointercancel', e => { if (stroke?.tool === 'nome') { stroke.p = []; preview(); } end(e); });
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+pick('girar');
+// INICIO: a versão ao vivo troca o trecho daqui até o fim.
+let last = null;
+try { last = await Promise.race([store('readonly', s => s.get('ultimo')), new Promise(ok => setTimeout(ok, 3000))]); } catch {}
+if (!last || !await openFile(last, true)) await home();
+</script>
+</body>
+</html>
