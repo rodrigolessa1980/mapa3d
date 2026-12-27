@@ -315,7 +315,11 @@ function setWorld(o, key, name, about = {}) {
 }
 function noMap() { setWorld(new THREE.Group(), '', 'Nenhum mapa aberto'); }
 // Autor e licença vêm escritos no arquivo do modelo, que qualquer pessoa pode ter feito: só entram como texto e link da web.
-function credit({author, license, source}) {
+// Este modelo foi baixado de outra página, que pede o crédito a quem publicou lá; a página escrita no arquivo saiu do ar.
+const REPOSTED = {'1f1466bfc8e04893b4db98436214b704': {title: 'Bermuda Remastered | FREE FIRE', by: '3D MODEL FF', url: 'https://sketchfab.com/3d-models/bermuda-remastered-free-fire-8aa9f5f66fad44188369a12dbc6419c7'}};
+const reposted = about => REPOSTED[String(about.source ?? '').slice(-32)];
+function credit(about) {
+  const {author, license, source} = about, post = reposted(about);
   if (!author) return [];
   const link = (text, url) => {
     if (!/^https?:\/\/\S+$/.test(url ?? '')) return text;
@@ -324,7 +328,9 @@ function credit({author, license, source}) {
     return a;
   };
   const inner = t => String(t).match(/\((https?:[^)]*)\)/)?.[1];
-  return [' · modelo de ', link(bare(author), source ?? inner(author)), ...(license ? [', ', link(bare(license), inner(license))] : [])];
+  const terms = license ? [', ', link(bare(license), inner(license))] : [];
+  if (post) return [' · modelo de ', link(post.by, post.url), ...terms, ` (autoria no arquivo: ${bare(author)})`];
+  return [' · modelo de ', link(bare(author), source ?? inner(author)), ...terms];
 }
 
 function fit(o) {
@@ -447,7 +453,7 @@ async function openFile(f, again) {
       let gltf;
       try { gltf = await new GLTFLoader().parseAsync(data, ''); await plainMaterials(gltf); } finally { window.createImageBitmap = saved; }
       const about = gltf.asset.extras || {};
-      setWorld(fit(gltf.scene), 'glb:' + f.name + f.size, String(about.title || f.name), about);
+      setWorld(fit(gltf.scene), 'glb:' + f.name + f.size, reposted(about)?.title ?? String(about.title || f.name), about);
     } else if (f.type.startsWith('image/')) {
       const url = URL.createObjectURL(f);
       let tex;
