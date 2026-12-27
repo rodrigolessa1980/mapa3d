@@ -24,7 +24,9 @@ export async function POST(req) {
   if (i !== null) {
     const data = Buffer.from(await req.arrayBuffer());
     if (!data.length || data.length > PART) return answer({erro: 'pedaço inválido'}, 413);
-    await redis().set(`mapa:${h}:${i}`, data, 'EX', 3600); // some sozinho se o envio parar no meio
+    // Um envio que para no meio some sozinho, mas nunca o mapa que a sala já usa.
+    if (JSON.parse(await redis().get('sala:mapa') ?? 'null')?.h === h) return answer({ok: true});
+    await redis().set(`mapa:${h}:${i}`, data, 'EX', 3600);
     return answer({ok: true});
   }
   const {nome, tam} = await req.json().catch(() => ({})), partes = Math.ceil(tam / PART);

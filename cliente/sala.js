@@ -159,6 +159,7 @@ export async function start(app) {
   }
   // Uma troca de mapa por vez; os riscos do estado entram depois que o mapa abre.
   function showMap(m, items) {
+    if (m && !map) { me.known = true; hold('Abrindo o mapa…', 'Na primeira vez demora um pouco mais.'); }
     loading = loading.then(async () => {
       if (m && map?.h !== m.h) {
         if (!await app.openFile(await getMap(m), true)) throw new Error('mapa');
@@ -173,7 +174,7 @@ export async function start(app) {
         for (const p of pending.values()) { app.remote(p.add, p.del); say(p); }
       }
       paint();
-    }).catch(e => { console.error(e); app.say('Não consegui abrir o mapa da sala. Recarregue a página.'); });
+    }).catch(e => { console.error(e); app.say('Não consegui abrir o mapa da sala. Recarregue a página.'); }).finally(() => { if (!stop) hold(''); });
     return loading;
   }
 
@@ -237,7 +238,7 @@ export async function start(app) {
   addEventListener('wheel', loose, {capture: true, passive: true});
 
   function onMessage(m) {
-    if (m.t === 'estado') { me = m.eu; hold(''); can = me.chave; wait = 1000; lastCam = ''; showMap(m.mapa, m.itens); paint(); }
+    if (m.t === 'estado') { me = m.eu; if (map || !m.mapa) hold(''); can = me.chave; wait = 1000; lastCam = ''; showMap(m.mapa, m.itens); paint(); }
     else if (m.t === 'gente') {
       const more = m.gente.length > people.length;
       const asked = (m.fila?.length ?? 0) > queue.length, could = can, mine = m.gente.find(p => p.id === me.id);
@@ -260,7 +261,7 @@ export async function start(app) {
     else if (m.t === 'mapa' && !(map?.own && map.h === m.mapa.h)) showMap(m.mapa, null).then(() => ws.close()); // reconecta para buscar os riscos deste mapa
     else if (m.t === 'mapa') ws.close();
     else if (m.t === 'espera') { if (!me.known) hold('Pedido enviado', 'Quem apresenta precisa aprovar a sua entrada. Deixe esta página aberta.'); }
-    else if (m.t === 'recusado') { stop = true; forget(); app.clear(); hold('Você não está nesta sala', 'Quem apresenta recusou ou encerrou a sua entrada.', true); }
+    else if (m.t === 'recusado') { stop = true; forget(); app.noMap(); hold('Você não está nesta sala', 'Quem apresenta recusou ou encerrou a sua entrada.', true); }
     else if (m.t === 'cheia') { wait = 15000; hold('A sala está cheia', 'Vamos tentar de novo em alguns segundos.'); }
     else if (m.t === 'fora') { stop = true; forget(); location.reload(); }
   }
@@ -279,7 +280,7 @@ export async function start(app) {
       wait = Math.min(wait * 2, 15000);
     });
   }
-  app.sample();
+  app.noMap();
   $('convite').hidden = true;
   hold('Entrando na sala…', '');
   connect();

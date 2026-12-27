@@ -15,7 +15,6 @@
 #gente span{overflow-wrap:anywhere}
 .assiste #ferramentas,.assiste #cores,.assiste #desfazer,.assiste #refazer,.assiste #limpar{display:none}
 .time header .file,.time #convite{display:none!important}
-#exemplo{display:none!important}
 #gente div{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:6px;flex:none}
 #espera{position:fixed;inset:0;z-index:4;display:grid;place-items:center;padding:16px;background:#0c2f38}
 #espera div{width:min(400px,100%)}

@@ -7,7 +7,7 @@ Sala fechada. Quem apresenta risca, e quem foi aprovado vê na hora.
 - **Se quem conduz cair,** a sala continua para quem já estava, e os novos esperam. O lugar fica guardado por 90 segundos e só passa para outra pessoa que também tenha a senha de apresentador. Ela também pode clicar em "Assumir a sala".
 - Uma aprovação vale até 24 horas depois da última decisão. Quem é removido sai na hora, mas pode ter guardado o que já viu.
 
-Nenhum mapa vai junto com o código. Quem apresenta abre o próprio arquivo (GLB, ZIP ou imagem, até 16 MB) dentro da sala, e só quem foi aprovado consegue baixá-lo.
+Nenhum mapa vai junto com o código. Quem apresenta abre o próprio arquivo (GLB, ZIP ou imagem, até 16 MB) dentro da sala uma única vez. Ele fica guardado no Redis, sem prazo, até alguém que conduz abrir outro. Só quem foi aprovado consegue baixá-lo. O autor e a licença escritos no arquivo aparecem no topo da página.
 
 ## Publicar na Vercel
 

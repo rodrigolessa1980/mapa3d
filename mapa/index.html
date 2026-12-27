@@ -13,6 +13,7 @@ body{background:#12505c;color:var(--ink);font:16px/1.4 "Segoe UI",system-ui,sans
 header{display:flex;flex-wrap:wrap;gap:4px 18px;align-items:center;padding:8px 16px;background:var(--bar)}
 h1{font-size:20px;margin:0;line-height:1.1}
 #mapa{color:var(--soft);font-size:14px;flex:1 1 160px}
+#mapa a{color:inherit}
 main{position:relative;flex:1}
 canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;outline-offset:-3px}
 nav{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 16px;background:var(--bar)}
@@ -46,11 +47,10 @@ button:disabled{opacity:.4;cursor:default}
   <h1>Mapa tático 3D</h1>
   <span id="mapa">Carregando o mapa…</span>
   <label class="file">Abrir mapa (GLB, ZIP ou imagem)<input id="arquivo" type="file" accept=".glb,.zip,image/png,image/jpeg,image/webp"></label>
-  <button id="exemplo" hidden>Voltar ao mapa inicial</button>
 </header>
 <main><canvas id="tela" tabindex="0" aria-label="Mapa 3D"></canvas><input id="nome" type="text" maxlength="28" placeholder="Nome do local" aria-label="Nome do local" autocomplete="off" hidden><div id="local" hidden><b id="local-nome"></b><button id="volta">Voltar ao mapa inteiro</button></div><div id="aviso" role="status"></div>
 <section id="convite" hidden><h2>Abra o seu mapa</h2><p>Escolha o arquivo do modelo (GLB ou ZIP) ou uma imagem do mapa. Ele fica só neste navegador e volta sozinho da próxima vez.</p>
-<div><label class="file">Escolher arquivo<input id="arquivo2" type="file" accept=".glb,.zip,image/png,image/jpeg,image/webp"></label><button id="treinar">Só testar na ilha de exemplo</button></div></section></main>
+<div><label class="file">Escolher arquivo<input id="arquivo2" type="file" accept=".glb,.zip,image/png,image/jpeg,image/webp"></label></div></section></main>
 <nav aria-label="Ferramentas">
   <div id="ferramentas"></div>
   <div id="cores"></div>
@@ -76,10 +76,10 @@ const say = t => { $('aviso').textContent = t; };
 const renderer = new THREE.WebGLRenderer({canvas, antialias: true});
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 const scene = new THREE.Scene();
-scene.background = new THREE.Color('#12505c');
-const sky = new THREE.HemisphereLight('#ffffff', '#ffffff', 1);
+scene.background = new THREE.Color('#cfd5d8');
+const sky = new THREE.HemisphereLight('#ffffff', '#b9b9b9', 2.8);
 scene.add(sky);
-const sun = new THREE.DirectionalLight('#fff0d0', 2.2);
+const sun = new THREE.DirectionalLight('#ffffff', 2.2);
 sun.position.set(-110, 150, 70);
 // A sombra é calculada uma vez por mapa, não a cada quadro.
 renderer.shadowMap.enabled = true;
@@ -88,15 +88,6 @@ sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
 Object.assign(sun.shadow.camera, {left: -145, right: 145, top: 145, bottom: -145, near: 20, far: 420});
 sun.shadow.normalBias = .35;
-// A ilha usa luz de fim de tarde; um modelo aberto usa luz neutra, para as texturas saírem com a cor do arquivo.
-function mood(model) {
-  sky.color.set(model ? '#ffffff' : '#eaf6ff');
-  sky.groundColor.set(model ? '#b9b9b9' : '#4a5a40');
-  sky.intensity = model ? 2.8 : 1.9;
-  sun.color.set(model ? '#ffffff' : '#fff0d0');
-  sun.intensity = model ? 2.2 : 2.2;
-  scene.background.set(model ? '#cfd5d8' : '#12505c');
-}
 scene.add(sun);
 const camera = new THREE.PerspectiveCamera(45, 1, .3, 2000);
 const controls = new OrbitControls(camera, canvas);
@@ -161,7 +152,6 @@ function view(top) {
   controls.enabled = true;
   controls.target.set(0, 0, 0);
   if (top) camera.position.set(0, 225 * fit, .1 * side);
-  else if (mapKey === 'exemplo') camera.position.set(0, 115 * fit, 135 * fit * side);
   else camera.position.set(0, 180 * fit, 122 * fit * side); // mais do alto, para caber o mapa todo
   controls.update();
   draw();
@@ -185,53 +175,6 @@ const label = text => sprite(g => {
   g.fillStyle = '#fff'; g.fillText(text, 200, 32);
 }, 400, 64, .036);
 
-// ---------- ilha de exemplo (relevo original, gerado aqui) ----------
-const bump = (x, z, cx, cz, r, h) => h * Math.exp(-((x - cx) ** 2 + (z - cz) ** 2) / (r * r));
-function height(x, z) {
-  const a = Math.atan2(z, x);
-  const coast = 74 + 9 * Math.sin(a * 3 + 1) + 5 * Math.sin(a * 7) + 3 * Math.sin(a * 13 + 2);
-  let y = 9 * Math.tanh((coast - Math.hypot(x, z)) / 14);
-  y += bump(x, z, -28, -30, 20, 24) + bump(x, z, 36, 14, 15, 15);
-  y -= bump(x, z, 6, 62, 24, 19);
-  return y + 1.1 * Math.sin(x * .19) * Math.cos(z * .16) + .5 * Math.sin(x * .5 + z * .4);
-}
-const VILAS = [['Vila da Serra', -48, 8], ['Pedreira', 8, -48], ['Farol', 62, -16], ['Celeiros', 4, 4], ['Mangue', -36, 46]];
-function sampleIsland() {
-  const g = new THREE.Group();
-  let geo = new THREE.PlaneGeometry(SIZE, SIZE, 110, 110).rotateX(-Math.PI / 2);
-  const p = geo.attributes.position;
-  for (let i = 0; i < p.count; i++) p.setY(i, height(p.getX(i), p.getZ(i)));
-  geo = geo.toNonIndexed();
-  geo.computeVertexNormals();
-  const q = geo.attributes.position, col = new Float32Array(q.count * 3), c = new THREE.Color();
-  for (let i = 0; i < q.count; i += 3) {
-    const y = (q.getY(i) + q.getY(i + 1) + q.getY(i + 2)) / 3;
-    c.set(y < 1.6 ? '#e6d29a' : y < 10 ? '#7fa04c' : y < 19 ? '#58803f' : '#a39a88');
-    c.offsetHSL(0, 0, ((i * 7919) % 13 - 6) * .003);
-    for (let k = 0; k < 3; k++) c.toArray(col, (i + k) * 3);
-  }
-  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  g.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({vertexColors: true})));
-  const sea = new THREE.Mesh(new THREE.CircleGeometry(700, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({color: '#1c7f8c'}));
-  g.add(sea);
-  const n = 14, m = new THREE.Matrix4();
-  const walls = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({color: '#e9dfcb'}), n * VILAS.length);
-  VILAS.forEach(([name, vx, vz], v) => {
-    for (let i = 0; i < n; i++) {
-      const a = i * 2.4 + v, r = 2 + 2.6 * Math.sqrt(i), x = vx + r * Math.cos(a), z = vz + r * Math.sin(a), h = 2 + (i * 5 + v) % 4;
-      m.makeScale(2.2 + i % 2, h, 2.2 + (i + v) % 3 * .6).setPosition(x, height(x, z) + h / 2 - .5, z);
-      walls.setMatrixAt(v * n + i, m);
-      walls.setColorAt(v * n + i, c.set(['#e9dfcb', '#c8623f', '#d8b36a'][(i + v) % 3]));
-    }
-    const s = label(name);
-    s.position.set(vx, height(vx, vz) + 10, vz);
-    s.userData = {name, at: [vx, height(vx, vz), vz]};
-    g.add(s);
-  });
-  g.add(walls);
-  return g;
-}
-
 // ---------- riscos ----------
 // Cada item: {t:'risco'|'seta'|'pino'|'nome', cor, p:[x,y,z,...], txt}. No nome, p vai do texto ao local.
 // Os itens nunca são alterados,
@@ -240,7 +183,7 @@ let namesOn = true;
 // Ganchos da versão ao vivo; na versão de uma pessoa só, ficam vazios.
 const net = {on: false, ops() {}, trace() {}, traceEnd() {}, frame() {}, async map() {}};
 const newId = () => Math.random().toString(36).slice(2, 12).padEnd(10, '0');
-let items = [], undo = [], redo = [], mapKey = 'exemplo';
+let items = [], undo = [], redo = [], mapKey = '';
 const shown = new Map(), layer = new THREE.Group();
 scene.add(layer);
 
@@ -350,13 +293,12 @@ function remote(add, del) {
 }
 
 // ---------- trocar de mapa ----------
-let world = null, homeKey = 'exemplo';
-function setWorld(o, key, name) {
+let world = null;
+function setWorld(o, key, name, about = {}) {
   leave();
   if (world) { scene.remove(world); dispose(world); }
   world = o;
   scene.add(o);
-  mood(key !== 'exemplo');
   o.traverse(x => { if (x.isMesh) { x.receiveShadow = true; x.castShadow = ![x.material].flat().some(m => m.transparent || m.isMeshBasicMaterial); } });
   renderer.shadowMap.needsUpdate = true;
   o.updateMatrixWorld(true);
@@ -366,13 +308,24 @@ function setWorld(o, key, name) {
   $('convite').hidden = true;
   side = 1;
   try { side = localStorage.getItem('lado:' + key) === '-1' ? -1 : 1; } catch {}
-  $('mapa').textContent = name;
-  $('exemplo').hidden = key === homeKey;
+  $('mapa').replaceChildren(name, ...credit(about));
   view(false);
   sync();
   showNames(namesOn);
 }
-function loadSample() { setWorld(sampleIsland(), 'exemplo', 'Ilha de exemplo, inventada para o teste'); }
+function noMap() { setWorld(new THREE.Group(), '', 'Nenhum mapa aberto'); }
+// Autor e licença vêm escritos no arquivo do modelo, que qualquer pessoa pode ter feito: só entram como texto e link da web.
+function credit({author, license, source}) {
+  if (!author) return [];
+  const link = (text, url) => {
+    if (!/^https?:\/\/\S+$/.test(url ?? '')) return text;
+    const a = document.createElement('a');
+    a.textContent = text; a.href = url; a.target = '_blank'; a.rel = 'noopener';
+    return a;
+  };
+  const inner = t => String(t).match(/\((https?:[^)]*)\)/)?.[1];
+  return [' · modelo de ', link(bare(author), source ?? inner(author)), ...(license ? [', ', link(bare(license), inner(license))] : [])];
+}
 
 function fit(o) {
   const box = new THREE.Box3().setFromObject(o), size = box.getSize(new THREE.Vector3()), mid = box.getCenter(new THREE.Vector3());
@@ -460,13 +413,11 @@ const inside = $('embutido');
 let homeFile = null;
 if (inside) {
   homeFile = new File([Uint8Array.from(atob(inside.textContent.trim()), c => c.charCodeAt(0))], inside.dataset.nome);
-  homeKey = 'glb:' + homeFile.name + homeFile.size;
   inside.remove();
 }
 async function home() {
   if (homeFile && await openFile(homeFile, true)) return;
-  homeKey = 'exemplo';
-  loadSample();
+  noMap();
   say('');
   $('convite').hidden = false;
 }
@@ -495,9 +446,8 @@ async function openFile(f, again) {
       window.createImageBitmap = undefined;
       let gltf;
       try { gltf = await new GLTFLoader().parseAsync(data, ''); await plainMaterials(gltf); } finally { window.createImageBitmap = saved; }
-      const x = gltf.asset.extras || {};
-      const credit = x.author ? ` · modelo de ${bare(x.author)}${x.license ? ', ' + bare(x.license) : ''}` : '';
-      setWorld(fit(gltf.scene), 'glb:' + f.name + f.size, f.name + credit);
+      const about = gltf.asset.extras || {};
+      setWorld(fit(gltf.scene), 'glb:' + f.name + f.size, String(about.title || f.name), about);
     } else if (f.type.startsWith('image/')) {
       const url = URL.createObjectURL(f);
       let tex;
@@ -517,17 +467,15 @@ async function openFile(f, again) {
   }
 }
 for (const id of ['arquivo', 'arquivo2']) $(id).addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) openFile(f); });
-$('treinar').addEventListener('click', () => { $('convite').hidden = true; hint(); });
 addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) openFile(f); });
-$('exemplo').addEventListener('click', () => { remember(null); home(); });
 
 // ---------- abrir um local ----------
 const surface = () => ray.intersectObject(world, true).find(x => !x.object.isSprite);
 // Procura uma altura de câmera em que nenhum morro tape o local.
 function closeUp(at) {
   ray.camera = camera; // os rótulos exigem uma câmera, mesmo sendo ignorados
-  const from = at.clone().setY(at.y + 2), dist = mapKey === 'exemplo' ? 42 : 28, dir = new THREE.Vector3();
+  const from = at.clone().setY(at.y + 2), dist = 28, dir = new THREE.Vector3();
   for (const deg of [32, 45, 60, 80]) {
     const a = deg * Math.PI / 180;
     dir.set(0, Math.sin(a), Math.cos(a) * side);
