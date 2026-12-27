@@ -1,10 +1,10 @@
 import crypto from 'node:crypto';
-import {answer, bySite, makeToken, readTicket, ready, redis, roleFor} from '../lib/base.mjs';
+import {answer, bySite, listedName, makeToken, problem, readTicket, ready, redis, roleFor} from '../lib/base.mjs';
 
 export const GET = async () => answer({site: bySite});
 
 export async function POST(req) {
-  if (!ready) return answer({erro: 'Falta configurar as senhas ou o banco Redis no projeto da Vercel.'}, 503);
+  if (!ready) return answer({erro: problem}, 503);
   const {senha, nome, bilhete} = await req.json().catch(() => ({}));
   if (bilhete) {
     const t = readTicket(bilhete);
@@ -14,14 +14,18 @@ export async function POST(req) {
   }
   const name = String(nome ?? '').trim().slice(0, 24);
   if (!name || typeof senha !== 'string') return answer({erro: 'Preencha o nome e a senha.'}, 400);
-  // No máximo 15 senhas erradas por endereço a cada 10 minutos.
+  // A senha do time pode ser curta: 8 erros por endereço e 40 no total, a cada 10 minutos.
+  // Passado o total, só a senha de apresentador entra, para um ataque não trancar quem conduz a sala.
   const ip = (req.headers.get('x-forwarded-for') ?? 'local').split(',')[0].trim();
   const slot = 'erros:' + crypto.createHash('sha256').update(ip).digest('hex').slice(0, 24);
-  if (Number(await redis().get(slot)) >= 15) return answer({erro: 'Muitas tentativas. Espere 10 minutos.'}, 429);
-  const papel = roleFor(senha);
-  if (!papel) {
-    await redis().multi().incr(slot).expire(slot, 600).exec();
-    return answer({erro: 'Senha errada.'}, 401);
+  const [mine, all] = (await redis().mget(slot, 'erros:todos')).map(Number);
+  if (mine >= 8) return answer({erro: 'Muitas tentativas. Espere 10 minutos.'}, 429);
+  const papel = roleFor(senha), known = papel === 'apresentador' ? name : listedName(name);
+  if (papel !== 'apresentador' && all >= 40) return answer({erro: 'Muitas tentativas na sala. Espere 10 minutos.'}, 429);
+  if (!papel || !known) {
+    // A mesma resposta para nome e senha, para não revelar quem está na lista.
+    await redis().multi().set(slot, 0, 'EX', 600, 'NX').incr(slot).set('erros:todos', 0, 'EX', 600, 'NX').incr('erros:todos').exec();
+    return answer({erro: 'Nome ou senha errados.'}, 401);
   }
-  return answer({papel, token: makeToken({id: crypto.randomBytes(6).toString('hex'), nome: name, papel})});
+  return answer({papel, token: makeToken({id: crypto.randomBytes(6).toString('hex'), nome: known, papel})});
 }

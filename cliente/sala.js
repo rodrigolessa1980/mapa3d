@@ -102,8 +102,8 @@ export async function start(app) {
       b.addEventListener('click', () => say({t: 'decidir', id, acao}));
       return b;
     };
-    const rows = queue.map(p => row(p.nome, '', act('Aprovar', p.id, 'aprovar', true), act('Recusar', p.id, 'remover')));
-    if (queue.length > 1) {
+    const rows = queue.map(p => row(p.nome + (p.repetido ? ' (nome repetido: confira quem é)' : ''), '', act('Aprovar', p.id, 'aprovar', true), act('Recusar', p.id, 'remover')));
+    if (queue.length > 1 && !queue.some(p => p.repetido)) {
       const all = document.createElement('button');
       all.textContent = `Aprovar os ${queue.length}`;
       all.addEventListener('click', () => { for (const p of queue) say({t: 'decidir', id: p.id, acao: 'aprovar'}); });

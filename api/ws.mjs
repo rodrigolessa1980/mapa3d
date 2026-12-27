@@ -1,7 +1,7 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 import {WebSocketServer} from 'ws';
-import {newRedis, readToken, ready, redis} from '../lib/base.mjs';
+import {newRedis, readToken, ready, redis, sameName} from '../lib/base.mjs';
 import {cleanCamera, cleanItem, cleanTrace, okId} from '../lib/regras.mjs';
 
 // Cada instância fala com as próprias conexões; o Redis leva os avisos às outras instâncias.
@@ -60,6 +60,7 @@ async function people() {
     if (r.dentro) gente.push({id: p.id, nome: p.nome, lider: r.lider, chave: p.papel === 'apresentador', pode: r.pode});
     else if (!r.fora) fila.push({id: p.id, nome: p.nome});
   }
+  for (const f of fila) f.repetido = [...gente, ...fila].some(p => p.id !== f.id && sameName(p.nome, f.nome));
   return {gente, fila};
 }
 // Confere no Redis quem pode o quê e move as conexões desta instância entre a espera e a sala.

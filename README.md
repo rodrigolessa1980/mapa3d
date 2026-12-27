@@ -13,12 +13,18 @@ Nenhum mapa vai junto com o código. Quem apresenta abre o próprio arquivo (GLB
 
 1. Em https://vercel.com/new, importe este repositório como um projeto novo. Não precisa mudar nenhuma opção de build.
 2. No projeto, abra **Storage** e conecte um banco **Upstash for Redis** (plano gratuito). Isso deve criar a variável `REDIS_URL` ou `KV_URL`. Se não aparecer nenhuma das duas, copie o endereço que começa com `rediss://` para uma variável `REDIS_URL`.
-3. Em **Settings > Environment Variables**, crie duas senhas diferentes e longas:
+3. Em **Settings > Environment Variables**, crie duas senhas diferentes. A de apresentador deve ser longa, porque ela controla a sala:
    - `SENHA_APRESENTADOR`: só para quem risca e troca o mapa.
    - `SENHA_TIME`: para o time pedir para entrar. Deixa de valer quando `SEGREDO_SITE` existe (veja abaixo).
 4. Em **Deployments**, faça um novo deploy para as variáveis valerem.
 
 Trocar uma das senhas (e fazer novo deploy) desconecta todo mundo.
+
+### Só alguns nomes
+
+Crie também a variável `USUARIOS` com os nomes separados por vírgula, como `ana,beto,caio`. Com ela, a senha do time só vale para esses nomes, com maiúsculas ou minúsculas. Para mudar a lista, edite a variável e faça um novo deploy.
+
+A senha é a mesma para todos, então ela não prova quem é quem. Se dois pedidos usarem o mesmo nome, a sala avisa quem conduz. Oito erros seguidos do mesmo endereço bloqueiam a entrada por 10 minutos.
 
 ## Chamar pelo site atual
 
