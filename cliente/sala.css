@@ -10,12 +10,21 @@
 #sala::before{content:"";margin-right:6px;width:10px;height:10px;border-radius:50%;background:#ff6a5c}
 #sala.ligada::before{background:#5fe08a}
 #sala.pedidos{background:var(--hot);color:#14262b;font-weight:600}
-#gente{position:absolute;right:16px;top:12px;z-index:2;width:min(380px,calc(100% - 32px));max-height:calc(100% - 24px);overflow:auto;margin:0;padding:12px 14px;list-style:none;background:#0c2f38f2;border-radius:10px;font-size:14px}
+#gente{position:absolute;right:16px;top:12px;z-index:2;width:min(380px,calc(100% - 32px));max-height:calc(100% - 24px);overflow:auto;padding:12px 14px;background:#0c2f38f2;border-radius:10px;font-size:14px}
+#gente ul{margin:0;padding:0;list-style:none}
 #gente li{display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:44px}
 #gente span{overflow-wrap:anywhere}
 .assiste #ferramentas,.assiste #cores,.assiste #desfazer,.assiste #refazer,.assiste #limpar{display:none}
 .time header .file,.time #convite{display:none!important}
-#gente div{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:6px;flex:none}
+#gente li div{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:6px;flex:none}
+#time{margin-top:10px;padding-top:10px;border-top:1px solid #3b6b76}
+#time label{display:block;margin-bottom:4px;font-weight:600}
+#time form div{display:flex;gap:6px}
+#time input{flex:1;min-height:44px;padding:0 10px;font:inherit;font-size:16px;border:1px solid #3b6b76;border-radius:8px;background:#123f4a;color:var(--ink)}
+#time form button{background:var(--hot);color:#14262b;font-weight:600}
+#time p{margin:6px 0 0;color:var(--soft)}
+#time p:empty{display:none}
+#time summary{min-height:44px;display:flex;align-items:center;cursor:pointer;text-decoration:underline}
 #espera{position:fixed;inset:0;z-index:4;display:grid;place-items:center;padding:16px;background:#0c2f38}
 #espera div{width:min(400px,100%)}
 #espera h2{margin:0 0 8px;font-size:32px;line-height:1.05}

@@ -76,7 +76,8 @@ export async function start(app) {
 
   // ---------- barra da sala ----------
   const bar = document.createElement('button'), list = document.createElement('ul'), track = document.createElement('button');
-  bar.id = 'sala'; list.id = 'gente'; list.hidden = true; track.id = 'seguir';
+  const panel = document.createElement('div');
+  bar.id = 'sala'; panel.id = 'gente'; panel.hidden = true; track.id = 'seguir';
   bar.setAttribute('aria-expanded', 'false');
   const state = document.createElement('span'); // o que esta pessoa pode fazer, sempre à vista
   state.id = 'estado'; state.hidden = true;
@@ -91,8 +92,53 @@ export async function start(app) {
   quit.addEventListener('click', () => { ask.returnValue = ''; ask.showModal(); });
   ask.addEventListener('close', () => { if (ask.returnValue === 'sim') say({t: 'encerrar'}); });
   document.querySelector('header').append(track, state, bar, quit);
-  document.querySelector('main').append(list);
-  bar.addEventListener('click', () => { list.hidden = !list.hidden; bar.setAttribute('aria-expanded', String(!list.hidden)); });
+  document.querySelector('main').append(panel);
+  // Lista de quem pode entrar: fica fora de "list", que é refeita a cada aviso e apagaria o que está sendo digitado.
+  const team = document.createElement('section');
+  team.id = 'time'; team.hidden = true;
+  team.innerHTML = `<form><label for="novo-nome">Adicionar pessoa ao time</label>
+    <div><input id="novo-nome" maxlength="24" autocomplete="off" autocapitalize="none" placeholder="Nome para entrar" required><button>Adicionar</button></div>
+    <p role="status"></p></form><details><summary></summary><ul></ul></details>`;
+  panel.append(list, team);
+  const field = team.querySelector('input'), told = team.querySelector('p');
+  let names = null, asking = '';
+  const same = (a, b) => a.normalize('NFC').toLowerCase() === b.normalize('NFC').toLowerCase();
+  field.addEventListener('keydown', e => e.stopPropagation()); // Ctrl+Z aqui desfaz só o texto
+  team.querySelector('form').addEventListener('submit', e => {
+    e.preventDefault();
+    const nome = field.value.replace(/\s+/g, ' ').trim();
+    if (!nome) return;
+    if (names?.some(n => same(n.nome, nome))) { told.textContent = `${nome} já está na lista.`; return; }
+    if (names?.length >= 60) { told.textContent = 'A lista já tem 60 nomes. Tire um antes.'; return; }
+    asking = nome;
+    told.textContent = 'Adicionando…';
+    say({t: 'nome', nome, por: true});
+  });
+  function paintNames() {
+    team.hidden = !lead || !names;
+    if (team.hidden) return;
+    if (asking && names.some(n => same(n.nome, asking))) {
+      told.textContent = `Pronto: ${asking} já pode entrar com a senha do time.`;
+      if (same(field.value.trim(), asking)) field.value = '';
+      asking = '';
+    }
+    team.querySelector('summary').textContent = `Ver quem pode entrar (${names.length})`;
+    team.querySelector('ul').replaceChildren(...names.map(n => {
+      const li = document.createElement('li'), t = document.createElement('span');
+      t.textContent = n.nome;
+      li.append(t);
+      if (n.fixo) li.append('Conduz a sala');
+      else {
+        const b = document.createElement('button');
+        b.textContent = 'Tirar da lista';
+        b.setAttribute('aria-label', `Tirar ${n.nome} da lista`);
+        b.addEventListener('click', () => { told.textContent = `${n.nome} saiu da lista.`; say({t: 'nome', nome: n.nome, por: false}); });
+        li.append(b);
+      }
+      return li;
+    }));
+  }
+  bar.addEventListener('click', () => { panel.hidden = !panel.hidden; bar.setAttribute('aria-expanded', String(!panel.hidden)); });
   const setFollow = on => { follow = on; track.setAttribute('aria-pressed', String(on)); track.innerHTML = `${on ? 'Seguindo' : 'Seguir'}<span class="tipos">&nbsp;quem apresenta</span>`; };
   track.addEventListener('click', () => { setFollow(!follow); if (follow && seen) onCamera(seen); });
   setFollow(true);
@@ -149,6 +195,7 @@ export async function start(app) {
       rows.push(row('', '', b));
     }
     list.replaceChildren(...rows);
+    paintNames();
     if (on && !can) app.say(map ? 'Você está assistindo. Arraste para girar e olhar por conta própria.' : 'Esperando quem apresenta abrir o mapa.');
   }
 
@@ -283,9 +330,10 @@ export async function start(app) {
       const asked = (m.fila?.length ?? 0) > queue.length, could = can, mine = m.gente.find(p => p.id === me.id);
       people = m.gente;
       queue = m.fila ?? [];
+      names = m.nomes ?? null;
       lead = Boolean(mine?.lider);
       can = Boolean(mine?.pode);
-      if (asked) { list.hidden = false; bar.setAttribute('aria-expanded', 'true'); }
+      if (asked) { panel.hidden = false; bar.setAttribute('aria-expanded', 'true'); }
       if (could && !can) app.pick('girar');
       paint();
       if (could && !can) news('Quem apresenta tirou a sua permissão de riscar.');

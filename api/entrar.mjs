@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import {answer, bySite, listedName, makeToken, problem, readTicket, ready, redis, roleFor, turn} from '../lib/base.mjs';
+import {answer, bySite, listedName, makeToken, names, problem, readTicket, ready, redis, roleFor, turn} from '../lib/base.mjs';
 
 // A tela de entrada avisa se o banco não responde. Um teste por minuto basta, para não gastar a cota do Redis.
 let bank, tested = 0;
@@ -26,7 +26,7 @@ export async function POST(req) {
   }
   const name = String(nome ?? '').trim().slice(0, 24);
   if (!name || typeof senha !== 'string') return answer({erro: 'Preencha o nome e a senha.'}, 400);
-  const papel = roleFor(senha, name), known = papel === 'apresentador' ? name : listedName(name);
+  const papel = roleFor(senha, name), known = papel === 'apresentador' ? name : listedName(name, await names());
   if (!papel || !known) {
     // A mesma resposta para nome e senha, para não revelar quem está na lista.
     return answer({erro: 'Nome ou senha errados.'}, 401);

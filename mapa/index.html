@@ -163,14 +163,30 @@ function moveCamera(pos, target, time = 700) {
   };
   tick();
 }
+// Põe o mapa inteiro no meio da tela, em qualquer formato de tela, olhando da direção dada.
+function frame(dir) {
+  const box = world ? new THREE.Box3().setFromObject(world) : new THREE.Box3();
+  if (box.isEmpty()) box.set(new THREE.Vector3(-100, 0, -100), new THREE.Vector3(100, 0, 100));
+  const {min, max} = box, from = dir.clone().normalize(), p = new THREE.Vector3(), t = controls.target.set(0, 0, 0);
+  let far = 250;
+  for (let i = 0; i < 12; i++) {
+    camera.position.copy(t).addScaledVector(from, far);
+    camera.lookAt(t);
+    camera.updateMatrixWorld();
+    const xs = [], ys = [];
+    for (const x of [min.x, max.x]) for (const z of [min.z, max.z]) { p.set(x, 0, z).project(camera); xs.push(p.x); ys.push(p.y); }
+    const high = Math.max(...ys), low = Math.min(...ys);
+    // Anda pelo chão até sobrar o mesmo espaço em cima e embaixo, e se afasta até caber.
+    t.z -= (high + low) / 2 * far * Math.tan(camera.fov * Math.PI / 360) / from.y * side;
+    far = Math.min(controls.maxDistance, far * Math.max(Math.max(...xs) / .97, (high - low) / 2 / .94));
+  }
+  camera.position.copy(t).addScaledVector(from, far);
+}
 function view(top) {
   if (place) return moveCamera(top ? place.at.clone().add(new THREE.Vector3(0, 55, .1 * side)) : closeUp(place.at), place.at);
-  const fit = Math.max(1, 1.15 / camera.aspect);
   flight++;
   controls.enabled = true;
-  controls.target.set(0, 0, 0);
-  if (top) camera.position.set(0, 225 * fit, .1 * side);
-  else camera.position.set(0, 180 * fit, 122 * fit * side); // mais do alto, para caber o mapa todo
+  frame(top ? v.set(0, 1, .0005 * side) : v.set(0, .83, .56 * side));
   controls.update();
   draw();
 }

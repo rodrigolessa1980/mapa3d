@@ -31,7 +31,7 @@ Com senhas diferentes, `APRESENTADOR` é opcional. Se existir, a senha de aprese
 
 ### Só alguns nomes
 
-Crie também a variável `USUARIOS` com os nomes separados por vírgula, como `ana,beto,caio`. Com ela, a senha do time só vale para esses nomes, com maiúsculas ou minúsculas. Para mudar a lista, edite a variável e faça um novo deploy.
+Crie também a variável `USUARIOS` com os nomes separados por vírgula, como `ana,beto,caio`. Com ela, a senha do time só vale para esses nomes, com maiúsculas ou minúsculas. Ela é o ponto de partida: quem conduz adiciona e tira nomes dentro da sala, em **Ao vivo**, e isso vale na hora, sem novo deploy. O que foi mudado na sala vale mais do que a variável.
 
 A senha é a mesma para todos, então ela não prova quem é quem. Se dois pedidos usarem o mesmo nome, a sala avisa quem conduz. Não há limite de tentativas de senha: a aprovação de quem conduz é o que protege a sala, e por isso a senha de apresentador deve ser longa e diferente da do time.
 

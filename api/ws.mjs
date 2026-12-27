@@ -1,7 +1,7 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 import {WebSocketServer} from 'ws';
-import {hasKey, isOver, newRedis, readToken, ready, redis, sameName, shared, turn} from '../lib/base.mjs';
+import {allowed, hasKey, isFixed, isOver, listedName, MAX_NAMES, names, newRedis, readToken, ready, redis, sameName, setName, shared, turn} from '../lib/base.mjs';
 import {cleanCamera, cleanItem, cleanTrace, okId} from '../lib/regras.mjs';
 
 // Cada instância fala com as próprias conexões; o Redis leva os avisos às outras instâncias.
@@ -15,7 +15,7 @@ const send = (c, m) => { if (c.ws.readyState === 1) c.ws.send(JSON.stringify(m))
 function deliver(m, from) {
   for (const c of inside) {
     if (c.key === from) continue;
-    if (m.t === 'gente' && !c.lider) { const {fila, ...rest} = m; send(c, rest); } else send(c, m);
+    if (m.t === 'gente' && !c.lider) { const {fila, nomes, ...rest} = m; send(c, rest); } else send(c, m);
   }
 }
 // "de" identifica a conexão de origem, que já tem o próprio risco na tela.
@@ -40,11 +40,11 @@ function listen() {
   })().catch(e => { listening = null; sub.disconnect(); throw e; });
 }
 async function rights() {
-  const [now, dono, ok, no, free] = await Promise.all([turn(), redis().get('sala:dono'), redis().smembers('sala:aprovados'), redis().smembers('sala:recusados'), redis().smembers('sala:liberados')]);
+  const [now, list, dono, ok, no, free] = await Promise.all([turn(), names(), redis().get('sala:dono'), redis().smembers('sala:aprovados'), redis().smembers('sala:recusados'), redis().smembers('sala:liberados')]);
   const yes = new Set(ok), out = new Set(no), draw = new Set(free);
   return eu => {
-    const key = hasKey(eu, dono);
-    return {acabou: isOver(eu, now), chave: key, lider: key && eu.id === dono, dentro: key || yes.has(eu.id), fora: !key && out.has(eu.id), pode: key || (yes.has(eu.id) && draw.has(eu.id))};
+    const key = hasKey(eu, dono), gone = !allowed(eu, list), yesNow = !gone && yes.has(eu.id);
+    return {acabou: isOver(eu, now), chave: key, lider: key && eu.id === dono, dentro: key || yesNow, fora: !key && (gone || out.has(eu.id)), pode: key || (yesNow && draw.has(eu.id))};
   };
 }
 async function people() {
@@ -61,7 +61,8 @@ async function people() {
     else if (!r.fora) fila.push({id: p.id, nome: p.nome});
   }
   for (const f of fila) f.repetido = [...gente, ...fila].some(p => p.id !== f.id && sameName(p.nome, f.nome));
-  return {gente, fila};
+  const list = await names();
+  return {gente, fila, nomes: list && [...list.values()].map(nome => ({nome, fixo: isFixed(nome)}))};
 }
 function over(c) {
   inside.delete(c);
@@ -92,8 +93,8 @@ async function catchUp(c) {
   const before = `${c.pode}${c.lider}`;
   await refreshRights();
   if (inside.has(c) && before !== `${c.pode}${c.lider}`) {
-    const {gente, fila} = await people();
-    send(c, {t: 'gente', gente, ...(c.lider && {fila})});
+    const {gente, ...rest} = await people();
+    send(c, {t: 'gente', gente, ...(c.lider && rest)});
   }
 }
 async function tellPeople() { await refreshRights(); await tell({t: 'gente', ...await people()}); }
@@ -158,6 +159,15 @@ async function decide(m) {
   await tx.exec();
   await tellPeople();
 }
+// Quem conduz muda a lista de quem pode entrar. Tirar um nome também tira da sala quem entrou com ele.
+async function editNames(c, m) {
+  const nome = String(m.nome ?? '').replace(/[\p{C}\s]+/gu, ' ').trim(), on = m.por === true, list = await names();
+  if (!list || !nome || nome.length > 24 || await redis().get('sala:dono') !== c.eu.id) return;
+  if (!on && isFixed(nome)) return;
+  if (on ? listedName(nome, list) !== null || list.size >= MAX_NAMES : listedName(nome, list) === null) return tellPeople();
+  await setName(nome, on);
+  await tellPeople();
+}
 // Encerra o treino: ninguém continua dentro, o lugar de quem conduz fica livre e a jogada some.
 // O mapa e os nomes dos locais ficam, porque são a preparação e não a jogada.
 async function finish(c) {
@@ -178,6 +188,7 @@ async function onMessage(c, m) {
   if (!c.lider) return;
   if (m.t === 'camera') { const x = cleanCamera(m); return x && tell({t: 'camera', ...x}, c.key); }
   if (m.t === 'encerrar') return finish(c);
+  if (m.t === 'nome') return editNames(c, m);
   if (m.t === 'decidir' && typeof m.id === 'string' && /^[0-9a-f]{12}$/.test(m.id) && m.id !== c.eu.id) return decide(m);
 }
 
