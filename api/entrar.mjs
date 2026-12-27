@@ -14,7 +14,7 @@ export async function POST(req) {
   }
   const name = String(nome ?? '').trim().slice(0, 24);
   if (!name || typeof senha !== 'string') return answer({erro: 'Preencha o nome e a senha.'}, 400);
-  const papel = roleFor(senha), known = papel === 'apresentador' ? name : listedName(name);
+  const papel = roleFor(senha, name), known = papel === 'apresentador' ? name : listedName(name);
   if (!papel || !known) {
     // A mesma resposta para nome e senha, para não revelar quem está na lista.
     return answer({erro: 'Nome ou senha errados.'}, 401);

@@ -13,18 +13,26 @@ Nenhum mapa vai junto com o código. Quem apresenta abre o próprio arquivo (GLB
 
 1. Em https://vercel.com/new, importe este repositório como um projeto novo. Não precisa mudar nenhuma opção de build.
 2. No projeto, abra **Storage** e conecte um banco **Upstash for Redis** (plano gratuito). Isso deve criar a variável `REDIS_URL` ou `KV_URL`. Se não aparecer nenhuma das duas, copie o endereço que começa com `rediss://` para uma variável `REDIS_URL`.
-3. Em **Settings > Environment Variables**, crie duas senhas diferentes. A de apresentador deve ser longa, porque ela controla a sala:
+3. Em **Settings > Environment Variables**, crie as senhas. A de apresentador deve ser longa, porque ela controla a sala:
    - `SENHA_APRESENTADOR`: só para quem risca e troca o mapa.
    - `SENHA_TIME`: para o time pedir para entrar. Deixa de valer quando `SEGREDO_SITE` existe (veja abaixo).
 4. Em **Deployments**, faça um novo deploy para as variáveis valerem. Enquanto faltar alguma, a tela de entrada diz o nome dela.
 
 Trocar uma das senhas (e fazer novo deploy) desconecta todo mundo.
 
+### A mesma senha para todos
+
+Crie `SENHA_TIME` e `APRESENTADOR`, com o nome de quem conduz a sala. `SENHA_APRESENTADOR` pode ficar de fora ou ter o mesmo valor. Quem entrar com esse nome e a senha conduz a sala; os outros nomes nunca conduzem.
+
+Isso é mais fraco do que duas senhas: qualquer pessoa que saiba a senha e o nome pode conduzir a sala quando ela estiver vazia. Enquanto alguém conduz, uma segunda pessoa com o mesmo nome fica na espera como as outras, e "Assumir a sala" não aparece. Se quem conduz fechar a página, o lugar vaga em cerca de 2 minutos.
+
+Com senhas diferentes, `APRESENTADOR` é opcional. Se existir, a senha de apresentador só vale para esse nome.
+
 ### Só alguns nomes
 
 Crie também a variável `USUARIOS` com os nomes separados por vírgula, como `ana,beto,caio`. Com ela, a senha do time só vale para esses nomes, com maiúsculas ou minúsculas. Para mudar a lista, edite a variável e faça um novo deploy.
 
-A senha é a mesma para todos, então ela não prova quem é quem. Se dois pedidos usarem o mesmo nome, a sala avisa quem conduz. Não há limite de tentativas de senha: a aprovação de quem conduz é o que protege a sala, e por isso a senha de apresentador precisa ser longa.
+A senha é a mesma para todos, então ela não prova quem é quem. Se dois pedidos usarem o mesmo nome, a sala avisa quem conduz. Não há limite de tentativas de senha: a aprovação de quem conduz é o que protege a sala, e por isso a senha de apresentador deve ser longa e diferente da do time.
 
 ## Chamar pelo site atual
 
