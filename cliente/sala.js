@@ -17,7 +17,7 @@ async function fromSite() {
 }
 
 async function login() {
-  const site = await fetch('/api/entrar').then(r => r.json()).then(d => d.site, () => false);
+  const {site, erro} = await fetch('/api/entrar').then(r => r.json()).catch(() => ({}));
   const box = document.createElement('div');
   box.id = 'entrada';
   box.innerHTML = `<form><h2>Mapa tático ao vivo</h2><p>${site ? 'Membros entram pelo site, já com o login feito. Aqui, só quem apresenta entra com senha.' : 'Entre com a senha que você recebeu.'}</p>
@@ -25,6 +25,7 @@ async function login() {
     <label>${site ? 'Senha de apresentador' : 'Senha da sala'}<input id="senha" type="password" autocomplete="current-password" required></label>
     <button>Entrar</button><p id="erro" role="alert"></p></form>`;
   document.body.append(box);
+  $('erro').textContent = erro ?? '';
   try { $('quem').value = localStorage.getItem('sala:nome') ?? ''; } catch {}
   ($('quem').value ? $('senha') : $('quem')).focus();
   return new Promise(ok => box.querySelector('form').addEventListener('submit', async e => {

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import {answer, bySite, listedName, makeToken, problem, readTicket, ready, redis, roleFor} from '../lib/base.mjs';
 
-export const GET = async () => answer({site: bySite});
+export const GET = async () => answer({site: bySite, erro: problem});
 
 export async function POST(req) {
   if (!ready) return answer({erro: problem}, 503);

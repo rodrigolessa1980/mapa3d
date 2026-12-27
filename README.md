@@ -16,7 +16,7 @@ Nenhum mapa vai junto com o código. Quem apresenta abre o próprio arquivo (GLB
 3. Em **Settings > Environment Variables**, crie duas senhas diferentes. A de apresentador deve ser longa, porque ela controla a sala:
    - `SENHA_APRESENTADOR`: só para quem risca e troca o mapa.
    - `SENHA_TIME`: para o time pedir para entrar. Deixa de valer quando `SEGREDO_SITE` existe (veja abaixo).
-4. Em **Deployments**, faça um novo deploy para as variáveis valerem.
+4. Em **Deployments**, faça um novo deploy para as variáveis valerem. Enquanto faltar alguma, a tela de entrada diz o nome dela.
 
 Trocar uma das senhas (e fazer novo deploy) desconecta todo mundo.
 
